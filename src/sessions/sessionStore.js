@@ -9,6 +9,8 @@ const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 const OPEN_DRAFT_FILE = ".borrador-cli.json";
 const LEGACY_ENTRY_FIELDS = { resumen: "summary", disidencias: "dissents", razonamiento: "reasoning" };
 const ATTACHMENT_NAME_PATTERN = /^[a-zA-Z0-9_-]+\.(png|jpe?g|webp|gif)$/i;
+export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB por imagen
+export const MAX_IMAGE_UPLOADS = 8;
 const MIME_TO_EXT = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -36,6 +38,7 @@ export function assertValidSessionId(sessionId) {
 export class SessionStore {
   constructor(sessionsDir) {
     this.sessionsDir = sessionsDir;
+    this._listCache = new Map();
   }
 
   async ensureDir() {
@@ -72,12 +75,18 @@ export class SessionStore {
       error.statusCode = 400;
       throw error;
     }
+    const buffer = Buffer.from(match[2], "base64");
+    if (buffer.length > MAX_ATTACHMENT_BYTES) {
+      const error = new Error(`La imagen supera el límite permitido de ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB.`);
+      error.statusCode = 400;
+      throw error;
+    }
     const ext = MIME_TO_EXT[match[1]];
     const fileName = `img-${randomUUID().slice(0, 12)}.${ext}`;
     const attachmentsDir = this.getAttachmentsDir();
     await mkdir(attachmentsDir, { recursive: true });
     const targetPath = path.join(attachmentsDir, fileName);
-    await writeFile(targetPath, Buffer.from(match[2], "base64"));
+    await writeFile(targetPath, buffer);
     return targetPath;
   }
 
@@ -163,22 +172,36 @@ export class SessionStore {
     await this.ensureDir();
     const files = await readdir(this.sessionsDir);
     const jsonFiles = files.filter((f) => f !== OPEN_DRAFT_FILE && f.endsWith(".json"));
+    const seen = new Set(jsonFiles);
+    for (const cachedFile of this._listCache.keys()) {
+      if (!seen.has(cachedFile)) this._listCache.delete(cachedFile);
+    }
 
     const summaries = [];
     for (const file of jsonFiles) {
       try {
-        const raw = await readFile(path.join(this.sessionsDir, file), "utf-8");
+        const fullPath = path.join(this.sessionsDir, file);
+        const info = await stat(fullPath);
+        const cached = this._listCache.get(file);
+        if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+          summaries.push(cached.summary);
+          continue;
+        }
+        const raw = await readFile(fullPath, "utf-8");
         const session = JSON.parse(raw);
         if (!session?.id || !Array.isArray(session.rounds)) continue;
-        summaries.push({
+        const summary = {
           id: session.id,
           topic: session.topic,
           status: session.status,
           agents: session.agents,
           roundsCount: session.rounds.length,
           updatedAt: session.updatedAt,
-        });
+        };
+        this._listCache.set(file, { mtimeMs: info.mtimeMs, size: info.size, summary });
+        summaries.push(summary);
       } catch {
+        this._listCache.delete(file);
         // Ignora archivos dañados o a medio escribir para no romper el listado completo.
       }
     }

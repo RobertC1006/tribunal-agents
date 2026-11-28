@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -108,7 +108,11 @@ test("servidor MCP responde initialize, tools/list y ejecuta abrir_caso, listar_
       capabilities: {},
       clientInfo: { name: "test-client", version: "1.0.0" },
     });
+    const pkgVersion = JSON.parse(
+      await readFile(new URL("../package.json", import.meta.url), "utf8")
+    ).version;
     assert.equal(init.result.serverInfo.name, "agent-tribunal");
+    assert.equal(init.result.serverInfo.version, pkgVersion);
     assert.ok(init.result.capabilities.tools);
 
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
@@ -123,7 +127,9 @@ test("servidor MCP responde initialize, tools/list y ejecuta abrir_caso, listar_
       "inspeccionar_caso",
       "listar_agentes",
       "listar_casos",
+      "proponer_sentencia",
       "quitar_destacado",
+      "registrar_sentencia",
     ]);
 
     const openRes = await rpc(3, "tools/call", {
@@ -166,6 +172,26 @@ test("servidor MCP responde initialize, tools/list y ejecuta abrir_caso, listar_
       arguments: { sessionId: idMatch[0], highlightId: "d1" },
     });
     assert.doesNotMatch(unRes.result.content[0].text, /fragmento clave/);
+
+    const propRes = await rpc(8, "tools/call", {
+      name: "proponer_sentencia",
+      arguments: { sessionId: idMatch[0], agent: "sim1" },
+    });
+    assert.equal(propRes.result.isError, undefined);
+    assert.match(propRes.result.content[0].text, /Propuesta de sentencia · ronda 3/);
+
+    const recRes = await rpc(9, "tools/call", {
+      name: "registrar_sentencia",
+      arguments: {
+        sessionId: idMatch[0],
+        round: 3,
+        agent: "sim1",
+        summary: "Usar MCP con límites claros.",
+        reasoning: "Unifica CLI y editores.",
+      },
+    });
+    assert.equal(recRes.result.isError, undefined);
+    assert.match(recRes.result.content[0].text, /Sentencia del juez · ronda 3[\s\S]*Usar MCP con límites claros/);
   } finally {
     child.kill("SIGTERM");
     await rm(tempDir, { recursive: true, force: true });

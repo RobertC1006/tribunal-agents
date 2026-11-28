@@ -1,7 +1,12 @@
 #!/usr/bin/env node
+import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { loadRuntime } from "../config/runtime.js";
 import { renderMarkdownTranscript } from "../sessions/sessionStore.js";
+
+const PACKAGE_VERSION = JSON.parse(
+  readFileSync(new URL("../../package.json", import.meta.url), "utf8")
+).version;
 
 const TOOLS = [
   {
@@ -124,6 +129,36 @@ const TOOLS = [
     },
   },
   {
+    name: "proponer_sentencia",
+    description:
+      "Pide a un magistrado del caso que redacte una propuesta de sentencia sobre la última ronda. No la guarda en el acta hasta confirmarla con registrar_sentencia.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string", description: "ID del caso." },
+        agent: { type: "string", description: "Nombre del magistrado participante que redactará la propuesta." },
+      },
+      required: ["sessionId", "agent"],
+    },
+  },
+  {
+    name: "registrar_sentencia",
+    description:
+      "Registra la sentencia del juez sobre la última ronda de un caso (redactada por el juez o confirmada a partir de una propuesta). No llama a ninguna IA.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string", description: "ID del caso." },
+        round: { type: "integer", minimum: 1, description: "Número de la última ronda revisada." },
+        agent: { type: "string", description: "Magistrado que propuso la sentencia (omitir si fue redactada por el juez)." },
+        summary: { type: "string", description: "Decisión o sentencia principal." },
+        reasoning: { type: "string", description: "Fundamento opcional de la sentencia." },
+        dissents: { type: "string", description: "Disidencias o puntos abiertos opcionales." },
+      },
+      required: ["sessionId", "round", "summary"],
+    },
+  },
+  {
     name: "inspeccionar_caso",
     description: "Lee el acta completa de una sesión guardada en disco sin llamar a ninguna IA (0 tokens).",
     inputSchema: {
@@ -214,6 +249,35 @@ async function handleToolCall(name, args = {}, signal) {
     return formatSessionForMcp(await engine.removeHighlight({ sessionId, highlightId }), store);
   }
 
+  if (name === "proponer_sentencia") {
+    if (!args.sessionId || !args.agent) {
+      throw new Error("Los argumentos 'sessionId' y 'agent' son obligatorios.");
+    }
+    const proposal = await engine.proposeVerdict({
+      sessionId: args.sessionId,
+      agent: args.agent,
+      signal,
+    });
+    const lines = [
+      `⚖️ **Propuesta de sentencia · ronda ${proposal.round}** (por \`${proposal.agent}\`, aún sin guardar)`,
+      "",
+      `- **Decisión:** ${proposal.summary}`,
+    ];
+    if (proposal.reasoning) lines.push(`- **Fundamento:** ${proposal.reasoning}`);
+    if (proposal.dissents) lines.push(`- **Disidencias:** ${proposal.dissents}`);
+    lines.push("", "Usa `registrar_sentencia` para confirmarla y guardarla en el acta.");
+    return lines.join("\n");
+  }
+
+  if (name === "registrar_sentencia") {
+    const { sessionId, round, agent, summary, dissents = "", reasoning = "" } = args;
+    if (!sessionId || !round || !summary) {
+      throw new Error("Los argumentos 'sessionId', 'round' y 'summary' son obligatorios.");
+    }
+    const session = await engine.recordVerdict({ sessionId, round, agent, summary, dissents, reasoning });
+    return formatSessionForMcp(session, store);
+  }
+
   if (name === "inspeccionar_caso") {
     if (!args.sessionId) {
       throw new Error("El argumento 'sessionId' es obligatorio.");
@@ -269,7 +333,7 @@ async function handleRequest(msg) {
         result: {
           protocolVersion: params?.protocolVersion || "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "agent-tribunal", version: "0.1.0" },
+          serverInfo: { name: "agent-tribunal", version: PACKAGE_VERSION },
         },
       });
       return;

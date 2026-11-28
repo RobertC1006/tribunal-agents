@@ -125,6 +125,13 @@ export class TribunalEngine {
         ? [...new Set(agents)]
         : this.config.defaultAgents;
 
+    const unknownAgents = selectedAgents.filter((name) => !this.config.agents?.[name]);
+    if (unknownAgents.length) {
+      throw badRequest(
+        `Agente(s) no configurado(s): ${unknownAgents.join(", ")}. Disponibles: ${Object.keys(this.config.agents || {}).join(", ")}.`
+      );
+    }
+
     const id = generateSessionId();
     const now = new Date().toISOString();
 
@@ -208,7 +215,11 @@ export class TribunalEngine {
       prompt: buildPrompt({ session, agent, roundType }),
       topic: session.topic,
       roundType,
-      timeoutMs: resolveAgentTimeoutMs(agent.config, { sessionTimeoutMs: session.timeoutMs }),
+      cwd: session.workspaceDir,
+      timeoutMs: resolveAgentTimeoutMs(agent.config, {
+        sessionTimeoutMs: session.timeoutMs,
+        hasWorkspace: Boolean(session.workspaceDir),
+      }),
       readOnly: true,
       signal,
     });
@@ -338,6 +349,7 @@ export class TribunalEngine {
           return {
             agent: agent.name,
             role: agent.role,
+            ...(agent.config.model ? { model: agent.config.model } : {}),
             summary: result.summary,
             dissents: result.dissents,
             reasoning: result.reasoning,
@@ -357,6 +369,7 @@ export class TribunalEngine {
           return {
             agent: agent.name,
             role: agent.role,
+            ...(agent.config.model ? { model: agent.config.model } : {}),
             error: error.message,
             durationMs,
             timestamp: new Date().toISOString(),

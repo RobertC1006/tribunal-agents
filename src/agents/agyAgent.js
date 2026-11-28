@@ -54,6 +54,12 @@ export class AgyAgent extends BaseAgent {
           { cause: error },
         );
       }
+      if (/authentication required|accounts\.google\.com\/o\/oauth2\/auth/i.test(error.message)) {
+        throw new Error(
+          "Antigravity requiere iniciar sesión. Ejecuta `agy` en tu terminal para autenticarte y vuelve a intentarlo.",
+          { cause: error },
+        );
+      }
       throw error;
     }
   }

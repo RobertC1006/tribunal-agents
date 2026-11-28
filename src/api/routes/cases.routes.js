@@ -1,5 +1,6 @@
 import { rm } from "node:fs/promises";
 import { Router } from "express";
+import { MAX_IMAGE_UPLOADS } from "../../sessions/sessionStore.js";
 
 /**
  * Rutas REST para gestionar los casos del Tribunal.
@@ -13,6 +14,7 @@ export function createCasesRouter() {
     try {
       const { engine } = req.tribunal;
       const filePath = engine.store.getAttachmentPath(req.params.filename);
+      res.setHeader("X-Content-Type-Options", "nosniff");
       res.sendFile(filePath, (err) => {
         if (err) {
           if (err.code === "ENOENT") {
@@ -162,6 +164,50 @@ export function createCasesRouter() {
     }
   });
 
+  // Pedir a un magistrado que redacte una propuesta de sentencia (no la guarda aún)
+  router.post("/:sessionId/sentencia/proponer", async (req, res, next) => {
+    try {
+      const { engine } = req.tribunal;
+      const { agent } = req.body || {};
+      if (!agent || typeof agent !== "string" || !agent.trim()) {
+        throw badRequest("El campo 'agent' es obligatorio y debe ser texto.");
+      }
+      const proposal = await engine.proposeVerdict({
+        sessionId: req.params.sessionId,
+        agent: agent.trim(),
+        signal: abortOnClose(res),
+      });
+      res.json({ ok: true, data: proposal });
+    } catch (error) {
+      next(notFound(error, req.params.sessionId));
+    }
+  });
+
+  // Registrar una sentencia del juez sobre la última ronda del caso
+  router.post("/:sessionId/sentencia", async (req, res, next) => {
+    try {
+      const { engine } = req.tribunal;
+      const { round, agent, summary, dissents = "", reasoning = "" } = req.body || {};
+      if (!Number.isSafeInteger(round) || round < 1) {
+        throw badRequest("El campo 'round' es obligatorio y debe ser un entero positivo.");
+      }
+      if (agent !== undefined && (typeof agent !== "string" || !agent.trim())) {
+        throw badRequest("El campo 'agent' debe ser el nombre de un magistrado o omitirse.");
+      }
+      const session = await engine.recordVerdict({
+        sessionId: req.params.sessionId,
+        round,
+        agent: agent !== undefined ? agent.trim() : undefined,
+        summary,
+        dissents,
+        reasoning,
+      });
+      res.status(201).json({ ok: true, data: session });
+    } catch (error) {
+      next(notFound(error, req.params.sessionId));
+    }
+  });
+
   return router;
 }
 
@@ -202,6 +248,9 @@ function abortOnClose(res) {
 // Una a una, para que `saved` tenga todas las guardadas aunque una falle a mitad.
 async function saveUploads(store, imageUploads, saved) {
   if (!Array.isArray(imageUploads)) return;
+  if (imageUploads.length > MAX_IMAGE_UPLOADS) {
+    throw badRequest(`Se admiten como máximo ${MAX_IMAGE_UPLOADS} imágenes por envío.`);
+  }
   for (const item of imageUploads) saved.push(await store.saveAttachment(item));
 }
 

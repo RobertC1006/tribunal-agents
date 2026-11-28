@@ -23,6 +23,11 @@ async function startServer() {
     console.log(`   - POST /api/casos`);
     console.log(`   - GET  /api/casos/:sessionId`);
     console.log(`   - POST /api/casos/:sessionId/cuestionar`);
+    console.log(`   - POST /api/casos/:sessionId/debatir`);
+    console.log(`   - POST /api/casos/:sessionId/destacados`);
+    console.log(`   - DELETE /api/casos/:sessionId/destacados/:highlightId`);
+    console.log(`   - POST /api/casos/:sessionId/sentencia/proponer`);
+    console.log(`   - POST /api/casos/:sessionId/sentencia`);
   });
 }
 
