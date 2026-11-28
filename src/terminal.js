@@ -3,12 +3,12 @@ import path from "node:path";
 import { createInterface, emitKeypressEvents } from "node:readline";
 
 const PROVIDER_COLORS = {
-  claude: 95, // magenta brillante
-  codex: 92,  // verde brillante
-  agy: 96,    // cian brillante
-  opencode: 94, // azul brillante
-  ollama: 93, // amarillo brillante
-  mock: 90,   // gris tenue
+  claude: 95,
+  codex: 92,
+  agy: 96,
+  opencode: 94,
+  ollama: 93,
+  mock: 90,
 };
 
 const FALLBACK_COLORS = [36, 33, 35, 32, 94, 91];
@@ -118,10 +118,6 @@ function wrapStyledText(text, width) {
   return lines;
 }
 
-/**
- * Convierte texto con Markdown básico en líneas ajustadas al ancho de terminal,
- * respetando párrafos, encabezados, listas con viñetas y numeradas.
- */
 export function renderRichLines(text, { width = 76, output = process.stdout } = {}) {
   const normalized = String(text || "").replace(/\r\n/g, "\n").trim();
   if (!normalized) return [];
@@ -179,9 +175,6 @@ export function renderRichLines(text, { width = 76, output = process.stdout } = 
   return result;
 }
 
-/**
- * Indicador animado en vivo mientras los magistrados responden en paralelo.
- */
 export function createRoundProgress(agentsConfig, output = process.stdout) {
   const isTTY = Boolean(output?.isTTY);
   let timer = null;

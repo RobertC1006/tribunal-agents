@@ -1,9 +1,6 @@
 import { Router } from "express";
 import { listSupportedAgentTypes } from "../../agents/registry.js";
 
-/**
- * Rutas para consultar los agentes configurados y los módulos disponibles.
- */
 export function createAgentsRouter() {
   const router = Router();
 

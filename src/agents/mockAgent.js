@@ -1,9 +1,5 @@
 import { BaseAgent, parseAgentOutput } from "./baseAgent.js";
 
-/**
- * Módulo simulado (cero costo, sin red) para probar el tribunal,
- * las rutas de Express y el flujo de sesiones dormidas localmente.
- */
 export class MockAgent extends BaseAgent {
   async ask({ prompt, roundType, topic }) {
     if (roundType === "sentencia") {

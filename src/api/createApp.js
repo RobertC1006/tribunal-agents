@@ -9,12 +9,6 @@ const PUBLIC_DIR = path.join(__dirname, "public");
 
 const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
-/**
- * Builds the Express app decoupled from port binding (easy to test and extend).
- * `allowedHosts`: Host header names accepted (port ignored); null disables the check.
- * `loadRuntime`: async () => ({ config, engine }) called per request, so config edits
- * apply without a restart. Without it, the fixed `config`/`engine` are used.
- */
 export function createApp({
   config,
   engine,
@@ -23,8 +17,6 @@ export function createApp({
 }) {
   const app = express();
 
-  // Blocks DNS rebinding: a malicious page whose domain resolves to 127.0.0.1
-  // still sends its own name in Host, so it never reaches the API.
   if (allowedHosts) {
     const allowed = new Set(allowedHosts.map((h) => h.toLowerCase()));
     app.use((req, res, next) => {
@@ -67,7 +59,6 @@ export function createApp({
   app.use("/api/agentes", createAgentsRouter());
   app.use("/api/casos", createCasesRouter());
 
-  // Manejador centralizado de errores
   app.use((error, _req, res, _next) => {
     const status =
       Number.isInteger(error.statusCode) && error.statusCode >= 400 && error.statusCode < 600

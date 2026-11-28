@@ -1,10 +1,5 @@
 import { assertReadOnlyExtraArgs, BaseAgent, parseAgentOutput, runProcess } from "./baseAgent.js";
 
-/**
- * Módulo específico para Antigravity CLI (`agy`).
- * En `agy`, `-p` consume inmediatamente el siguiente argumento como prompt,
- * por lo que `--model` y `extraArgs` deben ir antes de `-p`.
- */
 export class AgyAgent extends BaseAgent {
   buildArgs(prompt, { readOnly = false } = {}) {
     const args = [];

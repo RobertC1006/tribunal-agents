@@ -15,10 +15,6 @@ const SECTION_ALIASES = {
   reasoning: "reasoning",
 };
 
-/**
- * Extracts the 3 structured sections used to compact context between rounds
- * and store full reasoning for the user. Tolerates Markdown headings, lists, and bold.
- */
 export function parseAgentOutput(rawText) {
   const text = String(rawText || "").replace(/\r\n/g, "\n").trim();
   const sections = { summary: [], dissents: [], reasoning: [] };
@@ -63,11 +59,6 @@ export function parseAgentOutput(rawText) {
   };
 }
 
-/**
- * En solo lectura, un perfil no puede elegir otro modo de permisos ni saltarse los permisos:
- * mejor que el magistrado falle con un mensaje claro a que escriba en el proyecto.
- * `modeFlags` solo admiten `safeValue` (como `--flag valor` o `--flag=valor`).
- */
 export function assertReadOnlyExtraArgs(agentName, extraArgs, { modeFlags, safeValue, forbidden = [] }) {
   extraArgs.forEach((arg, index) => {
     const [flag, inlineValue] = String(arg).split(/=(.*)/s);
@@ -81,9 +72,6 @@ export function assertReadOnlyExtraArgs(agentName, extraArgs, { modeFlags, safeV
   });
 }
 
-/**
- * Añade el prompt como argumento posicional protegiéndolo con `--` si empieza por `-`.
- */
 export function appendPromptArg(args, prompt) {
   if (typeof prompt === "string" && prompt.startsWith("-")) {
     args.push("--");
@@ -92,17 +80,13 @@ export function appendPromptArg(args, prompt) {
   return args;
 }
 
-/**
- * Helper compartido para ejecutar un proceso CLI puntual y cerrarlo al terminar.
- * Cada agente CLI (Claude, Codex, AGY) decide sus propios comandos y flags.
- */
 export function runProcess({
   command,
   args,
   timeoutMs = 90000,
   killGraceMs = 2000,
   maxOutputBytes = 4 * 1024 * 1024,
-  // Un agente que sale con 0 sin escribir nada falló en silencio (p. ej. agy sin permiso).
+
   allowEmptyOutput = false,
   input,
   cwd,
@@ -166,7 +150,6 @@ export function runProcess({
       child.stdin.end(String(input));
     }
 
-    // El stream decodifica UTF-8 y guarda los bytes de una letra partida hasta el siguiente trozo.
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
 
@@ -222,9 +205,6 @@ export function runProcess({
   });
 }
 
-/**
- * Contrato base que todos los módulos de agente implementan.
- */
 export class BaseAgent {
   constructor(name, config = {}) {
     this.name = name;

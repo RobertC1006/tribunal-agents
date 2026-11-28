@@ -33,7 +33,6 @@ body {
   width: 100vw;
 }
 
-/* Collapsible minimal sidebar */
 .sidebar {
   width: 264px;
   background: var(--bg-sidebar);
@@ -175,7 +174,6 @@ body {
   justify-content: space-between;
 }
 
-/* Main airy canvas */
 .canvas {
   position: relative;
   flex: 1;
@@ -186,7 +184,6 @@ body {
   overflow: hidden;
 }
 
-/* Subtle animated ambient glow (moves gently, intensifies when thinking) */
 .ambient-glow {
   position: absolute;
   left: 50%;
@@ -234,7 +231,6 @@ body {
   }
 }
 
-/* Minimal floating top bar */
 .topbar {
   position: relative;
   z-index: 2;
@@ -291,7 +287,6 @@ body {
   flex-shrink: 0;
 }
 
-/* Scrollable center column */
 .scroll-area {
   position: relative;
   z-index: 1;
@@ -311,7 +306,6 @@ body {
   flex-direction: column;
 }
 
-/* Welcome / New Case hero (like reference) */
 .welcome {
   margin: auto 0;
   padding: 24px 0 12px;
@@ -348,7 +342,6 @@ body {
   color: var(--text-muted);
 }
 
-/* Suggestion chips right above composer */
 .suggestions-wrap {
   width: 100%;
   max-width: 780px;
@@ -390,7 +383,6 @@ body {
   transform: translateY(-1px);
 }
 
-/* Thread messages */
 .thread {
   display: flex;
   flex-direction: column;
@@ -588,7 +580,6 @@ details[open] summary { margin-bottom: 8px; color: var(--text-soft); }
   padding: 9px 12px;
 }
 
-/* Fragmentos destacados por el juez */
 mark.hl {
   background: rgba(183, 154, 107, 0.28);
   color: inherit;
@@ -649,7 +640,6 @@ mark.hl {
 .hl-remove { background: transparent; color: var(--text-muted); border: 1px solid var(--border-strong); }
 .hl-remove:hover { color: var(--error); }
 
-/* Live thinking indicator */
 .thinking-card {
   display: flex;
   align-items: center;
@@ -684,7 +674,6 @@ mark.hl {
   40% { transform: scale(1.1); opacity: 1; }
 }
 
-/* Images */
 .img-strip {
   display: flex;
   flex-wrap: wrap;
@@ -700,7 +689,6 @@ mark.hl {
   border: 1px solid var(--border-strong);
 }
 
-/* Bottom floating composer */
 .composer-dock {
   position: relative;
   z-index: 3;

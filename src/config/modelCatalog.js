@@ -3,8 +3,6 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { runProcess } from "../agents/baseAgent.js";
 
-// https://code.claude.com/docs/en/model-config
-// https://platform.claude.com/docs/en/about-claude/model-deprecations
 const claudeModels = [
   "fable", "opus", "sonnet", "haiku", "best", "opusplan", "opus[1m]", "sonnet[1m]",
   "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5",
@@ -13,7 +11,6 @@ const claudeModels = [
   "claude-haiku-5-5", "claude-haiku-4-5-20251001",
 ];
 
-// https://antigravity.google/docs/cli/headless/#select-a-model-effort-or-agent
 const agyExamples = [
   "gemini-4-neon-xhigh", "gemini-4-neon-high", "gemini-4-neon-medium", "gemini-4-neon-low",
   "gemini-4-carbon-high", "gemini-4-carbon-medium", "gemini-4-carbon-low",
@@ -24,7 +21,6 @@ const agyExamples = [
   "gemini-3.6-flash-high", "gemini-3.6-flash-medium", "gemini-3.1-pro-high",
 ];
 
-// Modelos visibles en ~/.codex/models_cache.json (codex-cli 0.172.0, noviembre de 2026).
 const codexExamples = [
   "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol",
   "gpt-6-astra", "gpt-6-sol", "gpt-6-luna",
@@ -55,7 +51,7 @@ export async function modelCatalog(profile) {
       const models = parseAgyModels(stdout);
       if (models.length) return models;
     } catch {
-      // La lista de la cuenta requiere que Antigravity pueda iniciar.
+
     }
     return agyExamples.map((id) => ({ value: id, label: id, detail: "Ejemplo oficial · acceso sin verificar" }));
   }
@@ -64,7 +60,7 @@ export async function modelCatalog(profile) {
       const stdout = await runProcess({ command: profile.command || "opencode", args: ["models"], timeoutMs: 7000, allowEmptyOutput: true });
       return parseOpencodeModels(stdout);
     } catch {
-      // Sin OpenCode instalado queda la entrada manual.
+
     }
   }
   if (profile.type === "codex") {
@@ -77,7 +73,7 @@ export async function modelCatalog(profile) {
         detail: model.slug,
       }));
     } catch {
-      // Sin caché (Codex recién instalado o sin usar): lista de respaldo.
+
     }
     return codexExamples.map((id) => ({ value: id, label: id, detail: "Ejemplo · acceso sin verificar" }));
   }

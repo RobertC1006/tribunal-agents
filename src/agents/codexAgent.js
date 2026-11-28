@@ -2,10 +2,6 @@ import { appendPromptArg, assertReadOnlyExtraArgs, BaseAgent, parseAgentOutput, 
 
 const CODEX_EFFORTS = new Set(["low", "medium", "high", "xhigh"]);
 
-/**
- * Módulo específico para Codex CLI (`codex`).
- * Encapsula la forma exacta de invocar Codex en modo no interactivo (`codex exec`).
- */
 export class CodexAgent extends BaseAgent {
   buildArgs(prompt, images = [], { readOnly = false } = {}) {
     const args = ["exec"];

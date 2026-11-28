@@ -258,7 +258,6 @@ export function initViewer({
     `;
   }
 
-  // Resalta el fragmento dentro de su tarjeta si cae en un único nodo de texto.
   function markHighlight(h) {
     if (typeof doc.createTreeWalker !== "function" || typeof NodeFilter === "undefined") return;
     const card = [...els.centerCol.querySelectorAll(".agent-card")]

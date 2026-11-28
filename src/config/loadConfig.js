@@ -36,13 +36,6 @@ async function fileExists(targetPath) {
   }
 }
 
-/**
- * Resolves which config file to load:
- *  1. Explicit configPath argument
- *  2. TRIBUNAL_CONFIG environment variable (fails loudly if missing/invalid)
- *  3. Personal tribunal.config.json inside dataDir (repo root locally, ~/.agent-tribunal under npx)
- *  4. Versioned fallback tribunal.config.default.json
- */
 export async function resolveConfigPath({
   configPath,
   baseDir = PROJECT_ROOT,
@@ -62,9 +55,6 @@ export async function resolveConfigPath({
   return path.join(baseDir, "tribunal.config.default.json");
 }
 
-/**
- * Loads and validates the Tribunal configuration file.
- */
 export async function loadConfig(configPath, options = {}) {
   const resolvedPath = await resolveConfigPath({ configPath, ...options });
   const raw = await readFile(resolvedPath, "utf-8");

@@ -25,10 +25,6 @@ const ROUND_COLORS = {
   cuestionamiento: 95,
 };
 
-/**
- * Interfaz CLI para interactuar con TribunalEngine.
- * Ejecuta `pnpm start` sin argumentos en una terminal interactiva para abrir el menú principal.
- */
 async function main() {
   const [command, ...args] = process.argv.slice(2);
   const isInteractive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
@@ -153,7 +149,7 @@ async function promptSessionFollowUp(sessionId, { config, engine, store }) {
       { value: "volver", label: "Dejar dormida y volver al menú", detail: "0 memoria · guardada en disco", color: 90 },
     ]);
     if (!next || next === "volver") return;
-    // Un error de una acción se muestra y se vuelve a este menú, sin cerrar la CLI.
+
     try {
       if (next === "cuestionar") {
         await handleChallenge({ args: [sessionId], config, engine, store, isInteractive: true });

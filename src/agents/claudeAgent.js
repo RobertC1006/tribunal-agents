@@ -7,11 +7,6 @@ const CLAUDE_EFFORT_MAP = {
   xhigh: "high",
 };
 
-/**
- * Módulo específico para Claude Code CLI (`claude`).
- * Aquí viven los flags y particularidades propias de Claude
- * (ej. modo print `-p`, selección de modelo, esfuerzo de razonamiento).
- */
 export class ClaudeAgent extends BaseAgent {
   buildArgs(prompt, { readOnly = false } = {}) {
     const args = ["-p"];

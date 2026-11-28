@@ -2,14 +2,9 @@ import { rm } from "node:fs/promises";
 import { Router } from "express";
 import { MAX_IMAGE_UPLOADS } from "../../sessions/sessionStore.js";
 
-/**
- * Rutas REST para gestionar los casos del Tribunal.
- * Delega toda la lógica al motor (TribunalEngine) para mantener Express limpio.
- */
 export function createCasesRouter() {
   const router = Router();
 
-  // Servir adjuntos de imagen guardados en sesiones
   router.get("/attachments/:filename", (req, res, next) => {
     try {
       const { engine } = req.tribunal;
@@ -28,7 +23,6 @@ export function createCasesRouter() {
     }
   });
 
-  // Listar todas las sesiones dormidas/guardadas
   router.get("/", async (req, res, next) => {
     try {
       const { engine } = req.tribunal;
@@ -39,7 +33,6 @@ export function createCasesRouter() {
     }
   });
 
-  // Abrir un nuevo caso (Ronda 1 apertura + rondas de debate)
   router.post("/", async (req, res, next) => {
     const uploads = [];
     try {
@@ -80,7 +73,6 @@ export function createCasesRouter() {
     }
   });
 
-  // Inspeccionar una sesión dormida sin gastar tokens (0 llamadas a IA)
   router.get("/:sessionId", async (req, res, next) => {
     try {
       const { engine } = req.tribunal;
@@ -91,7 +83,6 @@ export function createCasesRouter() {
     }
   });
 
-  // Despertar una sesión dormida para cuestionar el veredicto
   router.post("/:sessionId/cuestionar", async (req, res, next) => {
     const uploads = [];
     try {
@@ -121,7 +112,6 @@ export function createCasesRouter() {
     }
   });
 
-  // Ejecutar una ronda adicional de réplica/debate sobre una sesión dormida
   router.post("/:sessionId/debatir", async (req, res, next) => {
     try {
       const { engine } = req.tribunal;
@@ -142,7 +132,6 @@ export function createCasesRouter() {
     }
   });
 
-  // Fijar un fragmento de la respuesta de un agente para las siguientes rondas
   router.post("/:sessionId/destacados", async (req, res, next) => {
     try {
       const { engine } = req.tribunal;
@@ -164,7 +153,6 @@ export function createCasesRouter() {
     }
   });
 
-  // Pedir a un magistrado que redacte una propuesta de sentencia (no la guarda aún)
   router.post("/:sessionId/sentencia/proponer", async (req, res, next) => {
     try {
       const { engine } = req.tribunal;
@@ -183,7 +171,6 @@ export function createCasesRouter() {
     }
   });
 
-  // Registrar una sentencia del juez sobre la última ronda del caso
   router.post("/:sessionId/sentencia", async (req, res, next) => {
     try {
       const { engine } = req.tribunal;
@@ -236,7 +223,6 @@ function parseTimeoutMs({ timeoutMs, timeoutSec } = {}) {
   return timeoutSec !== undefined ? Math.round(Number(timeoutSec) * 1000) : undefined;
 }
 
-// Si el navegador corta la petición, se cancela a los agentes en curso.
 function abortOnClose(res) {
   const controller = new AbortController();
   res.on("close", () => {
@@ -245,7 +231,6 @@ function abortOnClose(res) {
   return controller.signal;
 }
 
-// Una a una, para que `saved` tenga todas las guardadas aunque una falle a mitad.
 async function saveUploads(store, imageUploads, saved) {
   if (!Array.isArray(imageUploads)) return;
   if (imageUploads.length > MAX_IMAGE_UPLOADS) {
@@ -254,7 +239,6 @@ async function saveUploads(store, imageUploads, saved) {
   for (const item of imageUploads) saved.push(await store.saveAttachment(item));
 }
 
-// Un 400 llega antes de guardar cualquier ronda: ninguna acta apunta a estas imágenes.
 async function dropUploads(error, uploads) {
   if (error.statusCode !== 400) return;
   await Promise.all(uploads.map((file) => rm(file, { force: true })));

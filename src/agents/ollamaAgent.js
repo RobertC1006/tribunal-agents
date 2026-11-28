@@ -1,10 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { BaseAgent, parseAgentOutput } from "./baseAgent.js";
 
-/**
- * Módulo específico para modelos locales con Ollama (http://localhost:11434).
- * Usa fetch() nativo de Node.js sin librerías extra.
- */
 export class OllamaAgent extends BaseAgent {
   async ask({ prompt, timeoutMs: overrideTimeoutMs, images = [], signal }) {
     const baseUrl = (this.config.baseUrl || "http://localhost:11434").replace(/\/$/, "");
@@ -23,7 +19,6 @@ export class OllamaAgent extends BaseAgent {
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const combinedSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
 
-    // Solo el fallo de fetch es «no se pudo conectar»; un error HTTP o una respuesta vacía se dicen tal cual.
     const describeAbort = (error) => {
       if (signal?.aborted) {
         const cancelled = new Error(`Consulta a Ollama (${model}) cancelada por el usuario.`);

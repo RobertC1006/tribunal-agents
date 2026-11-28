@@ -311,7 +311,6 @@ function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
 }
 
-// Llamadas en curso, para que el cliente pueda cancelarlas (notifications/cancelled).
 const inFlight = new Map();
 
 async function handleRequest(msg) {
@@ -322,7 +321,6 @@ async function handleRequest(msg) {
     return;
   }
 
-  // Notificaciones (sin id) no llevan respuesta JSON-RPC
   if (id === undefined) return;
 
   try {
@@ -362,7 +360,7 @@ async function handleRequest(msg) {
           result: { content: [{ type: "text", text }] },
         });
       } catch (toolError) {
-        // El protocolo pide no responder a una petición que el cliente canceló.
+
         if (controller.signal.aborted) return;
         send({
           jsonrpc: "2.0",

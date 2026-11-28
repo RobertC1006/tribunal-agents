@@ -5,11 +5,6 @@ DISIDENCIAS: (en qué difieres de otros agentes o qué riesgo ves)
 RAZONAMIENTO: (tu explicación detallada para el usuario humano)
 `.trim();
 
-/**
- * Construye el prompt para cada tipo de ronda aplicando compactación de contexto:
- * en lugar de arrastrar todo el historial gigante, inyecta la cápsula inicial
- * del problema + los resúmenes y disidencias de las rondas anteriores.
- */
 export function buildPrompt({ session, agent, roundType, objection = "", images = [] }) {
   if (roundType === "sentencia") {
     return [
@@ -108,7 +103,6 @@ function formatHighlights(highlights = []) {
   ].join("\n");
 }
 
-// Presupuesto fijo de contexto: el prompt deja de crecer con el número de rondas.
 const DETAILED_ROUNDS = 2;
 const BRIEF_ROUNDS = 6;
 const DETAILED_CHARS = 1200;

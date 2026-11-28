@@ -5,11 +5,11 @@ import { isDeepStrictEqual } from "node:util";
 import { formatHighlight, formatVerdict } from "./contextBuilder.js";
 
 const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
-// shortcut: Un borrador de CLI por carpeta de sesiones, usa IDs si se necesitan varios a la vez.
+
 const OPEN_DRAFT_FILE = ".borrador-cli.json";
 const LEGACY_ENTRY_FIELDS = { resumen: "summary", disidencias: "dissents", razonamiento: "reasoning" };
 const ATTACHMENT_NAME_PATTERN = /^[a-zA-Z0-9_-]+\.(png|jpe?g|webp|gif)$/i;
-export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB por imagen
+export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 export const MAX_IMAGE_UPLOADS = 8;
 const MIME_TO_EXT = {
   "image/png": "png",
@@ -29,12 +29,6 @@ export function assertValidSessionId(sessionId) {
   }
 }
 
-/**
- * Maneja la persistencia de sesiones "dormidas" en disco.
- * Cada caso se guarda en:
- *  - <id>.json: estado estructurado que el motor lee al reabrir la sesión.
- *  - <id>.md:   acta legible en Markdown para que el usuario la audite fácil.
- */
 export class SessionStore {
   constructor(sessionsDir) {
     this.sessionsDir = sessionsDir;
@@ -107,13 +101,8 @@ export class SessionStore {
     return session;
   }
 
-  /**
-   * Lee-modifica-guarda bajo un candado de archivo (<id>.lock) que funciona entre
-   * procesos (CLI, MCP y servidor web a la vez). `mutate` recibe la versión más
-   * reciente del disco; el candado solo se retiene durante ese paso breve.
-   */
   async update(sessionId, mutate) {
-    // Antes de armar la ruta del candado: un ID con "../" crearía y borraría un .lock ajeno.
+
     assertValidSessionId(sessionId);
     const lockPath = path.join(this.sessionsDir, `${sessionId}.lock`);
     await this.ensureDir();
@@ -129,7 +118,7 @@ export class SessionStore {
 
   async load(sessionId) {
     const session = JSON.parse(await readFile(this.getJsonPath(sessionId), "utf-8"));
-    // Las actas de antes de la API en inglés usaban nombres en español.
+
     for (const entry of (session.rounds ?? []).flatMap((round) => round.entries)) {
       for (const [old, current] of Object.entries(LEGACY_ENTRY_FIELDS)) {
         if (!(old in entry)) continue;
@@ -202,7 +191,7 @@ export class SessionStore {
         summaries.push(summary);
       } catch {
         this._listCache.delete(file);
-        // Ignora archivos dañados o a medio escribir para no romper el listado completo.
+
       }
     }
     return summaries.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
@@ -221,7 +210,7 @@ async function acquireLock(lockPath) {
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
-    // Un proceso que murió con el candado tomado lo deja huérfano: se libera por antigüedad.
+
     const info = await stat(lockPath).catch(() => null);
     if (info && Date.now() - info.mtimeMs > LOCK_STALE_MS) {
       await rm(lockPath, { force: true });
