@@ -80,3 +80,16 @@ test("ClaudeAgent y CodexAgent aplican flags reales de solo lectura cuando readO
     "hola",
   ]);
 });
+
+test("las referencias de versión en README.md y src/mcp/README.md coinciden con package.json", async () => {
+  const pkg = JSON.parse(await readFile(path.resolve("package.json"), "utf8"));
+  const expectedTag = `v${pkg.version}`;
+  for (const rel of ["README.md", "src/mcp/README.md"]) {
+    const content = await readFile(path.resolve(rel), "utf8");
+    const tags = content.match(/\bv\d+\.\d+\.\d+\b/g) || [];
+    assert.ok(tags.length > 0, `${rel} debe mencionar la versión actual`);
+    for (const tag of tags) {
+      assert.equal(tag, expectedTag, `Versión desfasada en ${rel}: encontró ${tag}, esperaba ${expectedTag}`);
+    }
+  }
+});

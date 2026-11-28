@@ -7,6 +7,8 @@ El servidor MCP ([server.js](server.js)) corre sobre `stdio` sin dependencias ex
 - `debatir_caso(sessionId, targetAgents?, timeoutSec?)`
 - `destacar_fragmento(sessionId, round, agent, text, note?)` — fija lo que dijo un agente para que todos lo aborden en las próximas rondas
 - `quitar_destacado(sessionId, highlightId)`
+- `proponer_sentencia(sessionId, agent)` — pide a un magistrado una propuesta de sentencia sobre la última ronda (sin guardarla aún)
+- `registrar_sentencia(sessionId, round, summary, agent?, reasoning?, dissents?)` — guarda la sentencia confirmada del juez en el acta
 - `inspeccionar_caso(sessionId)`
 - `listar_casos()`
 - `listar_agentes()`
@@ -21,14 +23,14 @@ Con `npx` no hace falta clonar nada: se descarga desde GitHub la primera vez. La
 
 ### 1. Claude Code (`claude`)
 ```bash
-claude mcp add --scope user agent-tribunal -- npx -y -p github:RobertC1006/tribunal-agents#v0.1.0 agent-tribunal-mcp
+claude mcp add --scope user agent-tribunal -- npx -y -p github:RobertC1006/tribunal-agents#v0.1.1 agent-tribunal-mcp
 ```
 
 ### 2. Codex (`~/.codex/config.toml`)
 ```toml
 [mcp_servers.agent-tribunal]
 command = "npx"
-args = ["-y", "-p", "github:RobertC1006/tribunal-agents#v0.1.0", "agent-tribunal-mcp"]
+args = ["-y", "-p", "github:RobertC1006/tribunal-agents#v0.1.1", "agent-tribunal-mcp"]
 ```
 
 ### 3. Antigravity (`~/.gemini/antigravity/mcp_config.json`)
@@ -37,7 +39,7 @@ args = ["-y", "-p", "github:RobertC1006/tribunal-agents#v0.1.0", "agent-tribunal
   "mcpServers": {
     "agent-tribunal": {
       "command": "npx",
-      "args": ["-y", "-p", "github:RobertC1006/tribunal-agents#v0.1.0", "agent-tribunal-mcp"]
+      "args": ["-y", "-p", "github:RobertC1006/tribunal-agents#v0.1.1", "agent-tribunal-mcp"]
     }
   }
 }
