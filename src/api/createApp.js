@@ -34,7 +34,22 @@ export function createApp({
     });
   }
 
-  app.use(express.json({ limit: "15mb" }));
+  app.use((_req, res, next) => {
+    res.setHeader(
+      "Content-Security-Policy",
+      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    );
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    next();
+  });
+
+  const largeJson = express.json({ limit: "15mb" });
+  const defaultJson = express.json({ limit: "512kb" });
+  const isUploadRoute = (req) =>
+    req.method === "POST" && /^\/api\/casos(?:\/[^/]+\/cuestionar)?\/?$/.test(req.path);
+
+  app.use((req, res, next) => (isUploadRoute(req) ? largeJson : defaultJson)(req, res, next));
   app.use(express.static(PUBLIC_DIR));
 
   app.get("/health", (_req, res) => {
