@@ -26,3 +26,18 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+
+  audit:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - run: pnpm audit
+
+      - run: pnpm audit
+      
