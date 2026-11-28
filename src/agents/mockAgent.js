@@ -1,11 +1,12 @@
 import { BaseAgent, parseAgentOutput } from "./baseAgent.js";
 
-/**
- * Módulo simulado (cero costo, sin red) para probar el tribunal,
- * las rutas de Express y el flujo de sesiones dormidas localmente.
- */
 export class MockAgent extends BaseAgent {
   async ask({ prompt, roundType, topic }) {
+    if (roundType === "sentencia") {
+      return parseAgentOutput(`RESUMEN: Como cierre simulado de "${topic}", empezaría con un cambio acotado y verificable.
+DISIDENCIAS: Sigue abierta la cuestión de qué garantías hacen falta antes de ampliar el cambio.
+RAZONAMIENTO: Una primera prueba del flujo permitiría comparar lo observado con las objeciones de los magistrados.`);
+    }
     const stance = this.config.stance || "pragmatico";
 
     const templates = {

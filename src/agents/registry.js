@@ -5,11 +5,6 @@ import { MockAgent } from "./mockAgent.js";
 import { OllamaAgent } from "./ollamaAgent.js";
 import { OpencodeAgent } from "./opencodeAgent.js";
 
-/**
- * Mapa central de módulos de agente.
- * Para agregar un agente nuevo (ej. LM Studio o Gemini API), solo creas
- * su archivo en src/agents/ y lo registras aquí.
- */
 const AGENT_MODULES = {
   claude: ClaudeAgent,
   codex: CodexAgent,

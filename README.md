@@ -4,7 +4,7 @@
 
 # Tribunal Agents
 
-**Demo local experimental · v0.1.0**
+**Demo local experimental · v0.1.1**
 
 Convoca a varios agentes de IA (Claude, Codex, Antigravity/`agy`, OpenCode y modelos locales con Ollama) para que debatan una decisión técnica, y tú haces de juez: lees sus posturas, las cuestionas y destacas lo importante. Cada agente es un **magistrado**.
 
@@ -40,14 +40,14 @@ Para reportar un problema en privado, consulta [SECURITY.md](SECURITY.md).
 
 Las tres formas comparten los mismos casos y la misma configuración: puedes abrir un caso por MCP y cuestionarlo después desde la terminal o la web.
 
-> Los comandos `npx` instalan la versión `v0.1.0` directamente desde GitHub. La primera vez tardan un poco más porque descargan el paquete.
+> Los comandos `npx` instalan la versión `v0.1.1` directamente desde GitHub. La primera vez tardan un poco más porque descargan el paquete.
 
 ## Como MCP en Claude Code
 
 Regístralo una vez para todos tus proyectos:
 
 ```bash
-claude mcp add --scope user agent-tribunal -- npx -y -p github:RobertC1006/tribunal-agents#v0.1.0 agent-tribunal-mcp
+claude mcp add --scope user agent-tribunal -- npx -y -p github:RobertC1006/tribunal-agents#v0.1.1 agent-tribunal-mcp
 ```
 
 Comprueba que aparece con `/mcp` dentro de Claude Code. Después basta con pedirlo en lenguaje natural, por ejemplo:
@@ -64,6 +64,8 @@ Herramientas que expone:
 | `cuestionar_caso` | Despierta un caso con una objeción tuya. |
 | `debatir_caso` | Lanza otra ronda de debate sobre un caso. |
 | `destacar_fragmento` / `quitar_destacado` | Fija (o quita) una frase de un magistrado para que todos la aborden en las rondas siguientes. |
+| `proponer_sentencia` / `registrar_sentencia` | Pide a un magistrado una propuesta de sentencia (sin guardar) y registra la decisión final del juez (cierra el caso). |
+| `reabrir_caso` | Reabre un caso cerrado tras una sentencia para seguir debatiendo o cuestionando. |
 | `inspeccionar_caso` / `listar_casos` | Lee actas guardadas sin llamar a ninguna IA. |
 | `listar_agentes` | Muestra los perfiles configurados. |
 
@@ -72,29 +74,29 @@ Para Codex y Antigravity, y el detalle de cada herramienta, consulta [src/mcp/RE
 ## Desde la terminal
 
 ```bash
-npx -y github:RobertC1006/tribunal-agents#v0.1.0
+npx -y github:RobertC1006/tribunal-agents#v0.1.1
 ```
 
 Sin argumentos abre un menú interactivo para crear casos, ver o cuestionar los guardados y configurar tus agentes. También acepta comandos directos (los mismos de la [referencia de la CLI](#referencia-de-la-cli)):
 
 ```bash
-npx -y github:RobertC1006/tribunal-agents#v0.1.0 configurar   # elige agentes, modelos y tiempos
-npx -y github:RobertC1006/tribunal-agents#v0.1.0 abrir        # asistente para abrir un caso
+npx -y github:RobertC1006/tribunal-agents#v0.1.1 configurar   # elige agentes, modelos y tiempos
+npx -y github:RobertC1006/tribunal-agents#v0.1.1 abrir        # asistente para abrir un caso
 ```
 
-Al abrir un caso con el asistente puedes continuar sin carpeta, pegar su ruta o explorar las carpetas con las flechas desde el directorio donde ejecutaste el comando.
+Al abrir un caso con el asistente puedes continuar sin carpeta, pegar su ruta o explorar las carpetas con las flechas desde el directorio donde ejecutaste el comando. También puedes guardar un borrador persistente (`.borrador-cli.json`) y retomarlo más tarde desde otra terminal.
 
 Si lo vas a usar a menudo, instálalo una vez y usa el comando `agent-tribunal`:
 
 ```bash
-npm install -g github:RobertC1006/tribunal-agents#v0.1.0
+npm install -g github:RobertC1006/tribunal-agents#v0.1.1
 agent-tribunal
 ```
 
 ## Visor web
 
 ```bash
-npx -y -p github:RobertC1006/tribunal-agents#v0.1.0 agent-tribunal-ui
+npx -y -p github:RobertC1006/tribunal-agents#v0.1.1 agent-tribunal-ui
 ```
 
 Abre `http://127.0.0.1:3000`. Ahí puedes leer las actas, abrir y cuestionar casos, adjuntar imágenes y seleccionar texto de un magistrado para pulsar «📌 Destacar». Cambia la dirección con las variables `HOST` y `PORT`.
@@ -179,6 +181,9 @@ agent-tribunal ver [sessionId]                   # Lee un acta (0 tokens)
 agent-tribunal cuestionar [sessionId] "<objeción>" "[agentes]"
 agent-tribunal debatir [sessionId] "[agentes]"   # Otra ronda de debate
 agent-tribunal destacar                          # Fija un fragmento de un magistrado
+agent-tribunal quitar-destacado [sessionId] [id] # Quita un fragmento destacado
+agent-tribunal sentencia [sessionId]             # Pide propuesta o redacta sentencia (cierra el caso)
+agent-tribunal reabrir [sessionId]               # Reabre un caso cerrado tras la sentencia
 agent-tribunal agentes                           # Perfiles, modelos y tiempos
 agent-tribunal configurar                        # Añadir, cambiar o eliminar perfiles
 ```
@@ -196,6 +201,13 @@ Disponible cuando corre el visor web:
 - `POST /api/casos/:sessionId/debatir` — `{ "targetAgents": ["claude", "codex"] }`
 - `POST /api/casos/:sessionId/destacados` — `{ "round": 1, "agent": "claude", "text": "fragmento", "note": "opcional" }`
 - `DELETE /api/casos/:sessionId/destacados/:highlightId`
+- `POST /api/casos/:sessionId/sentencia/proponer` — `{ "agent": "claude" }`
+- `POST /api/casos/:sessionId/sentencia` — `{ "round": 1, "summary": "Decisión final", "reasoning": "opcional", "dissents": "opcional" }`
+- `POST /api/casos/:sessionId/reabrir` — reabre un caso cerrado tras la sentencia
+
+## Estabilidad (`0.x`)
+
+En la serie `0.x` se consideran contratos estables los comandos de la CLI (`abrir`, `listar`, `ver`, `cuestionar`, `debatir`, `destacar`, `quitar-destacado`, `sentencia`, `agentes`, `configurar`), las herramientas MCP, las rutas `/api/casos` y `/api/agentes`, y el formato de actas en JSON/Markdown (con migración automática de campos antiguos). Los cambios internos del visor o de mensajes de consola pueden evolucionar entre versiones menores.
 
 ## Arquitectura
 
@@ -204,9 +216,10 @@ src/
 ├── agents/                     # Conectores: claude, codex, agy, opencode, ollama y mock
 ├── sessions/                   # Actas en disco (JSON + Markdown) y armado de prompts
 ├── engine/tribunalEngine.js    # Motor central compartido por CLI, web y MCP
-├── api/                        # Visor web y API Express
+├── api/                        # Visor web (index.html, app.css, app.js) y API Express
 ├── config/                     # Configuración, catálogo de modelos y editor interactivo
 ├── mcp/server.js               # Servidor MCP por stdio, sin dependencias extra
+├── openCaseWizard.js           # Asistente interactivo de apertura con borrador persistente
 ├── terminal.js                 # Menús, spinner y formato de la terminal
 └── index.js                    # Entrada de la CLI
 ```

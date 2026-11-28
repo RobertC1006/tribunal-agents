@@ -1,7 +1,12 @@
 #!/usr/bin/env node
+import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { loadRuntime } from "../config/runtime.js";
-import { formatHighlight } from "../sessions/contextBuilder.js";
+import { renderMarkdownTranscript } from "../sessions/sessionStore.js";
+
+const PACKAGE_VERSION = JSON.parse(
+  readFileSync(new URL("../../package.json", import.meta.url), "utf8")
+).version;
 
 const TOOLS = [
   {
@@ -124,6 +129,48 @@ const TOOLS = [
     },
   },
   {
+    name: "proponer_sentencia",
+    description:
+      "Pide a un magistrado del caso que redacte una propuesta de sentencia sobre la última ronda. No la guarda en el acta hasta confirmarla con registrar_sentencia.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string", description: "ID del caso." },
+        agent: { type: "string", description: "Nombre del magistrado participante que redactará la propuesta." },
+      },
+      required: ["sessionId", "agent"],
+    },
+  },
+  {
+    name: "registrar_sentencia",
+    description:
+      "Registra la sentencia del juez sobre la última ronda de un caso (redactada por el juez o confirmada a partir de una propuesta). No llama a ninguna IA.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string", description: "ID del caso." },
+        round: { type: "integer", minimum: 1, description: "Número de la última ronda revisada." },
+        agent: { type: "string", description: "Magistrado que propuso la sentencia (omitir si fue redactada por el juez)." },
+        summary: { type: "string", description: "Decisión o sentencia principal." },
+        reasoning: { type: "string", description: "Fundamento opcional de la sentencia." },
+        dissents: { type: "string", description: "Disidencias o puntos abiertos opcionales." },
+      },
+      required: ["sessionId", "round", "summary"],
+    },
+  },
+  {
+    name: "reabrir_caso",
+    description:
+      "Reabre un caso cerrado tras una sentencia para volver a habilitar cuestionamientos, réplicas, destacados y nuevas sentencias. No llama a ninguna IA.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string", description: "ID del caso cerrado." },
+      },
+      required: ["sessionId"],
+    },
+  },
+  {
     name: "inspeccionar_caso",
     description: "Lee el acta completa de una sesión guardada en disco sin llamar a ninguna IA (0 tokens).",
     inputSchema: {
@@ -153,44 +200,7 @@ const TOOLS = [
 ];
 
 function formatSessionForMcp(session, store) {
-  const lines = [
-    `⚖️ **TRIBUNAL DE AGENTES · ${session.id}** (\`${session.status}\`)`,
-    `> **Tema:** ${session.topic}`,
-  ];
-  if (session.context) lines.push(`> **Contexto:** ${session.context}`);
-  if (session.workspaceDir) lines.push(`> **Proyecto investigado:** \`${session.workspaceDir}\``);
-  lines.push(`> **Magistrados:** ${session.agents.join(", ")}`);
-  lines.push("");
-
-  for (const round of session.rounds) {
-    lines.push(`### ══ Ronda ${round.number} · ${round.type.toUpperCase()} ══`);
-    if (round.userObjection) {
-      lines.push(`> **Objeción del juez:** ${round.userObjection}`);
-    }
-    lines.push("");
-    for (const entry of round.entries) {
-      const role = entry.role ? ` _(${entry.role})_` : "";
-      lines.push(`#### ▸ \`${entry.agent}\`${role}`);
-      if (entry.error) {
-        lines.push(`- **Error:** ${entry.error}`);
-      } else {
-        lines.push(`- **Resumen:** ${entry.summary ?? entry.resumen ?? ""}`);
-        lines.push(`- **Disidencias:** ${entry.dissents ?? entry.disidencias ?? ""}`);
-        lines.push(`- **Argumentos:** ${entry.reasoning ?? entry.razonamiento ?? ""}`);
-      }
-      lines.push("");
-    }
-  }
-
-  if (session.highlights?.length) {
-    lines.push(`### 📌 Destacados por el juez`);
-    for (const h of session.highlights) lines.push(`- ${formatHighlight(h)}`);
-    lines.push("");
-  }
-
-  lines.push(`---`);
-  lines.push(`**Acta guardada:** \`${store.getMarkdownPath(session.id)}\``);
-  return lines.join("\n");
+  return `${renderMarkdownTranscript(session)}\n---\n**Acta guardada:** \`${store.getMarkdownPath(session.id)}\``;
 }
 
 async function handleToolCall(name, args = {}, signal) {
@@ -251,6 +261,43 @@ async function handleToolCall(name, args = {}, signal) {
     return formatSessionForMcp(await engine.removeHighlight({ sessionId, highlightId }), store);
   }
 
+  if (name === "proponer_sentencia") {
+    if (!args.sessionId || !args.agent) {
+      throw new Error("Los argumentos 'sessionId' y 'agent' son obligatorios.");
+    }
+    const proposal = await engine.proposeVerdict({
+      sessionId: args.sessionId,
+      agent: args.agent,
+      signal,
+    });
+    const lines = [
+      `⚖️ **Propuesta de sentencia · ronda ${proposal.round}** (por \`${proposal.agent}\`, aún sin guardar)`,
+      "",
+      `- **Decisión:** ${proposal.summary}`,
+    ];
+    if (proposal.reasoning) lines.push(`- **Fundamento:** ${proposal.reasoning}`);
+    if (proposal.dissents) lines.push(`- **Disidencias:** ${proposal.dissents}`);
+    lines.push("", "Usa `registrar_sentencia` para confirmarla y guardarla en el acta.");
+    return lines.join("\n");
+  }
+
+  if (name === "registrar_sentencia") {
+    const { sessionId, round, agent, summary, dissents = "", reasoning = "" } = args;
+    if (!sessionId || !round || !summary) {
+      throw new Error("Los argumentos 'sessionId', 'round' y 'summary' son obligatorios.");
+    }
+    const session = await engine.recordVerdict({ sessionId, round, agent, summary, dissents, reasoning });
+    return formatSessionForMcp(session, store);
+  }
+
+  if (name === "reabrir_caso") {
+    if (!args.sessionId) {
+      throw new Error("El argumento 'sessionId' es obligatorio.");
+    }
+    const session = await engine.reopenCase(args.sessionId);
+    return formatSessionForMcp(session, store);
+  }
+
   if (name === "inspeccionar_caso") {
     if (!args.sessionId) {
       throw new Error("El argumento 'sessionId' es obligatorio.");
@@ -284,7 +331,6 @@ function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
 }
 
-// Llamadas en curso, para que el cliente pueda cancelarlas (notifications/cancelled).
 const inFlight = new Map();
 
 async function handleRequest(msg) {
@@ -295,7 +341,6 @@ async function handleRequest(msg) {
     return;
   }
 
-  // Notificaciones (sin id) no llevan respuesta JSON-RPC
   if (id === undefined) return;
 
   try {
@@ -306,7 +351,7 @@ async function handleRequest(msg) {
         result: {
           protocolVersion: params?.protocolVersion || "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "agent-tribunal", version: "0.1.0" },
+          serverInfo: { name: "agent-tribunal", version: PACKAGE_VERSION },
         },
       });
       return;
@@ -335,7 +380,7 @@ async function handleRequest(msg) {
           result: { content: [{ type: "text", text }] },
         });
       } catch (toolError) {
-        // El protocolo pide no responder a una petición que el cliente canceló.
+
         if (controller.signal.aborted) return;
         send({
           jsonrpc: "2.0",

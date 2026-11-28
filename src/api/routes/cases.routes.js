@@ -1,17 +1,15 @@
+import { rm } from "node:fs/promises";
 import { Router } from "express";
+import { MAX_IMAGE_UPLOADS } from "../../sessions/sessionStore.js";
 
-/**
- * Rutas REST para gestionar los casos del Tribunal.
- * Delega toda la lógica al motor (TribunalEngine) para mantener Express limpio.
- */
 export function createCasesRouter() {
   const router = Router();
 
-  // Servir adjuntos de imagen guardados en sesiones
   router.get("/attachments/:filename", (req, res, next) => {
     try {
       const { engine } = req.tribunal;
       const filePath = engine.store.getAttachmentPath(req.params.filename);
+      res.setHeader("X-Content-Type-Options", "nosniff");
       res.sendFile(filePath, (err) => {
         if (err) {
           if (err.code === "ENOENT") {
@@ -25,7 +23,6 @@ export function createCasesRouter() {
     }
   });
 
-  // Listar todas las sesiones dormidas/guardadas
   router.get("/", async (req, res, next) => {
     try {
       const { engine } = req.tribunal;
@@ -36,8 +33,8 @@ export function createCasesRouter() {
     }
   });
 
-  // Abrir un nuevo caso (Ronda 1 apertura + rondas de debate)
   router.post("/", async (req, res, next) => {
+    const uploads = [];
     try {
       const { engine } = req.tribunal;
       const {
@@ -49,176 +46,92 @@ export function createCasesRouter() {
         agents,
         includeDebateRound = true,
         debateRounds,
-        timeoutMs,
-        timeoutSec,
       } = req.body || {};
 
       if (!topic || typeof topic !== "string") {
-        return res.status(400).json({
-          ok: false,
-          error: "El campo 'topic' es obligatorio y debe ser texto.",
-        });
+        throw badRequest("El campo 'topic' es obligatorio y debe ser texto.");
       }
-
-      if (agents !== undefined && (!Array.isArray(agents) || agents.some((a) => typeof a !== "string" || !a.trim()))) {
-        return res.status(400).json({
-          ok: false,
-          error: "El campo 'agents' debe ser un arreglo de nombres de agente.",
-        });
-      }
-
-      const savedUploads = Array.isArray(imageUploads)
-        ? await Promise.all(imageUploads.map((item) => engine.store.saveAttachment(item)))
-        : [];
-      const allImages = [...(Array.isArray(images) ? images : []), ...savedUploads];
-
-      const resolvedTimeoutMs =
-        timeoutMs !== undefined
-          ? timeoutMs
-          : timeoutSec !== undefined
-            ? Math.round(Number(timeoutSec) * 1000)
-            : undefined;
-
-      const controller = new AbortController();
-      res.on("close", () => {
-        if (!res.writableEnded) controller.abort();
-      });
+      checkNames(agents, "agents");
+      await saveUploads(engine.store, imageUploads, uploads);
+      const timeoutMs = parseTimeoutMs(req.body);
 
       const session = await engine.openCase({
         topic,
         context,
         workspaceDir,
-        images: allImages,
+        images: [...(Array.isArray(images) ? images : []), ...uploads],
         agents,
-        signal: controller.signal,
+        signal: abortOnClose(res),
         ...(debateRounds !== undefined ? { debateRounds } : { includeDebateRound }),
-        ...(resolvedTimeoutMs !== undefined ? { timeoutMs: resolvedTimeoutMs } : {}),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       });
 
       res.status(201).json({ ok: true, data: session });
     } catch (error) {
+      await dropUploads(error, uploads);
       next(error);
     }
   });
 
-  // Inspeccionar una sesión dormida sin gastar tokens (0 llamadas a IA)
   router.get("/:sessionId", async (req, res, next) => {
     try {
       const { engine } = req.tribunal;
       const session = await engine.inspectCase(req.params.sessionId);
       res.json({ ok: true, data: session });
     } catch (error) {
-      if (error.code === "ENOENT") {
-        return res.status(404).json({
-          ok: false,
-          error: `Sesión "${req.params.sessionId}" no encontrada.`,
-        });
-      }
-      next(error);
+      next(notFound(error, req.params.sessionId));
     }
   });
 
-  // Despertar una sesión dormida para cuestionar el veredicto
   router.post("/:sessionId/cuestionar", async (req, res, next) => {
+    const uploads = [];
     try {
       const { engine } = req.tribunal;
       const { objection, targetAgents, images = [], imageUploads = [] } = req.body || {};
 
       if (!objection || typeof objection !== "string") {
-        return res.status(400).json({
-          ok: false,
-          error: "El campo 'objection' es obligatorio y debe ser texto.",
-        });
+        throw badRequest("El campo 'objection' es obligatorio y debe ser texto.");
       }
-
-      if (
-        targetAgents !== undefined &&
-        (!Array.isArray(targetAgents) || targetAgents.some((a) => typeof a !== "string" || !a.trim()))
-      ) {
-        return res.status(400).json({
-          ok: false,
-          error: "El campo 'targetAgents' debe ser un arreglo de nombres de agente.",
-        });
-      }
-
-      const savedUploads = Array.isArray(imageUploads)
-        ? await Promise.all(imageUploads.map((item) => engine.store.saveAttachment(item)))
-        : [];
-      const allImages = [...(Array.isArray(images) ? images : []), ...savedUploads];
-
-      const controller = new AbortController();
-      res.on("close", () => {
-        if (!res.writableEnded) controller.abort();
-      });
+      checkNames(targetAgents, "targetAgents");
+      await saveUploads(engine.store, imageUploads, uploads);
+      const timeoutMs = parseTimeoutMs(req.body);
 
       const session = await engine.challengeCase({
         sessionId: req.params.sessionId,
         objection,
-        images: allImages,
+        images: [...(Array.isArray(images) ? images : []), ...uploads],
         targetAgents,
-        signal: controller.signal,
+        signal: abortOnClose(res),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       });
 
       res.json({ ok: true, data: session });
     } catch (error) {
-      if (error.code === "ENOENT") {
-        return res.status(404).json({
-          ok: false,
-          error: `Sesión "${req.params.sessionId}" no encontrada.`,
-        });
-      }
-      next(error);
+      await dropUploads(error, uploads);
+      next(notFound(error, req.params.sessionId));
     }
   });
 
-  // Ejecutar una ronda adicional de réplica/debate sobre una sesión dormida
   router.post("/:sessionId/debatir", async (req, res, next) => {
     try {
       const { engine } = req.tribunal;
-      const { targetAgents, timeoutMs, timeoutSec } = req.body || {};
-
-      if (
-        targetAgents !== undefined &&
-        (!Array.isArray(targetAgents) || targetAgents.some((a) => typeof a !== "string" || !a.trim()))
-      ) {
-        return res.status(400).json({
-          ok: false,
-          error: "El campo 'targetAgents' debe ser un arreglo de nombres de agente.",
-        });
-      }
-
-      const resolvedTimeoutMs =
-        timeoutMs !== undefined
-          ? timeoutMs
-          : timeoutSec !== undefined
-            ? Math.round(Number(timeoutSec) * 1000)
-            : undefined;
-
-      const controller = new AbortController();
-      res.on("close", () => {
-        if (!res.writableEnded) controller.abort();
-      });
+      const { targetAgents } = req.body || {};
+      checkNames(targetAgents, "targetAgents");
+      const timeoutMs = parseTimeoutMs(req.body);
 
       const session = await engine.debateCase({
         sessionId: req.params.sessionId,
         targetAgents,
-        signal: controller.signal,
-        ...(resolvedTimeoutMs !== undefined ? { timeoutMs: resolvedTimeoutMs } : {}),
+        signal: abortOnClose(res),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       });
 
       res.json({ ok: true, data: session });
     } catch (error) {
-      if (error.code === "ENOENT") {
-        return res.status(404).json({
-          ok: false,
-          error: `Sesión "${req.params.sessionId}" no encontrada.`,
-        });
-      }
-      next(error);
+      next(notFound(error, req.params.sessionId));
     }
   });
 
-  // Fijar un fragmento de la respuesta de un agente para las siguientes rondas
   router.post("/:sessionId/destacados", async (req, res, next) => {
     try {
       const { engine } = req.tribunal;
@@ -240,7 +153,65 @@ export function createCasesRouter() {
     }
   });
 
+  router.post("/:sessionId/sentencia/proponer", async (req, res, next) => {
+    try {
+      const { engine } = req.tribunal;
+      const { agent } = req.body || {};
+      if (!agent || typeof agent !== "string" || !agent.trim()) {
+        throw badRequest("El campo 'agent' es obligatorio y debe ser texto.");
+      }
+      const proposal = await engine.proposeVerdict({
+        sessionId: req.params.sessionId,
+        agent: agent.trim(),
+        signal: abortOnClose(res),
+      });
+      res.json({ ok: true, data: proposal });
+    } catch (error) {
+      next(notFound(error, req.params.sessionId));
+    }
+  });
+
+  router.post("/:sessionId/sentencia", async (req, res, next) => {
+    try {
+      const { engine } = req.tribunal;
+      const { round, agent, summary, dissents = "", reasoning = "" } = req.body || {};
+      if (!Number.isSafeInteger(round) || round < 1) {
+        throw badRequest("El campo 'round' es obligatorio y debe ser un entero positivo.");
+      }
+      if (agent !== undefined && (typeof agent !== "string" || !agent.trim())) {
+        throw badRequest("El campo 'agent' debe ser el nombre de un magistrado o omitirse.");
+      }
+      const session = await engine.recordVerdict({
+        sessionId: req.params.sessionId,
+        round,
+        agent: agent !== undefined ? agent.trim() : undefined,
+        summary,
+        dissents,
+        reasoning,
+      });
+      res.status(201).json({ ok: true, data: session });
+    } catch (error) {
+      next(notFound(error, req.params.sessionId));
+    }
+  });
+
+  router.post("/:sessionId/reabrir", async (req, res, next) => {
+    try {
+      const { engine } = req.tribunal;
+      const session = await engine.reopenCase(req.params.sessionId);
+      res.json({ ok: true, data: session });
+    } catch (error) {
+      next(notFound(error, req.params.sessionId));
+    }
+  });
+
   return router;
+}
+
+function badRequest(message) {
+  const error = new Error(message);
+  error.statusCode = 400;
+  return error;
 }
 
 function notFound(error, sessionId) {
@@ -249,4 +220,36 @@ function notFound(error, sessionId) {
     error.statusCode = 404;
   }
   return error;
+}
+
+function checkNames(names, field) {
+  if (names !== undefined && (!Array.isArray(names) || names.some((name) => typeof name !== "string" || !name.trim()))) {
+    throw badRequest(`El campo '${field}' debe ser un arreglo de nombres de agente.`);
+  }
+}
+
+function parseTimeoutMs({ timeoutMs, timeoutSec } = {}) {
+  if (timeoutMs !== undefined) return timeoutMs;
+  return timeoutSec !== undefined ? Math.round(Number(timeoutSec) * 1000) : undefined;
+}
+
+function abortOnClose(res) {
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) controller.abort();
+  });
+  return controller.signal;
+}
+
+async function saveUploads(store, imageUploads, saved) {
+  if (!Array.isArray(imageUploads)) return;
+  if (imageUploads.length > MAX_IMAGE_UPLOADS) {
+    throw badRequest(`Se admiten como máximo ${MAX_IMAGE_UPLOADS} imágenes por envío.`);
+  }
+  for (const item of imageUploads) saved.push(await store.saveAttachment(item));
+}
+
+async function dropUploads(error, uploads) {
+  if (error.statusCode !== 400) return;
+  await Promise.all(uploads.map((file) => rm(file, { force: true })));
 }

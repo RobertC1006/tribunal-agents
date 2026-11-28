@@ -5,12 +5,21 @@ DISIDENCIAS: (en qué difieres de otros agentes o qué riesgo ves)
 RAZONAMIENTO: (tu explicación detallada para el usuario humano)
 `.trim();
 
-/**
- * Construye el prompt para cada tipo de ronda aplicando compactación de contexto:
- * en lugar de arrastrar todo el historial gigante, inyecta la cápsula inicial
- * del problema + los resúmenes y disidencias de las rondas anteriores.
- */
 export function buildPrompt({ session, agent, roundType, objection = "", images = [] }) {
+  if (roundType === "sentencia") {
+    return [
+      `Redacta como magistrado "${agent.name}" una propuesta de sentencia para que el juez pueda revisarla.`,
+      `Tema del caso: ${session.topic}`,
+      `Contexto inicial: ${session.context || "Sin contexto adicional."}`,
+      "Usa el acta siguiente como única fuente. Distingue los acuerdos de las disidencias y conserva los desacuerdos que sigan abiertos. Cita el magistrado y la ronda que sustentan tu recomendación.",
+      formatCompactHistory(session.rounds),
+      "ÚLTIMA POSTURA REGISTRADA DE CADA MAGISTRADO:",
+      formatLatestPositions(session.rounds),
+      formatHighlights(session.highlights),
+      "RESUMEN: indica la decisión propuesta. DISIDENCIAS: explica qué objeciones siguen abiertas. RAZONAMIENTO: justifica la decisión y qué evidencia podría cambiarla. Escribe cada sección en una línea de encabezado distinta.",
+    ].filter(Boolean).join("\n\n");
+  }
+
   const attachedImages = [...new Set([...(session.images || []), ...(images || [])])];
   const header = [
     `Eres el magistrado "${agent.name}" dentro de un Tribunal de Agentes.`,
@@ -37,7 +46,15 @@ export function buildPrompt({ session, agent, roundType, objection = "", images 
     ].join("\n");
   }
 
-  const compactHistory = [formatCompactHistory(session.rounds), formatHighlights(session.highlights)]
+  const verdict = session.verdicts?.at(-1);
+  const compactHistory = [
+    formatCompactHistory(session.rounds),
+    formatHighlights(session.highlights),
+    verdict && [
+      `SENTENCIA REGISTRADA POR EL JUEZ TRAS LA RONDA ${verdict.round}:`,
+      ...formatVerdict(verdict).map((line) => clip(line, DETAILED_CHARS)),
+    ].join("\n"),
+  ]
     .filter(Boolean)
     .join("\n\n");
 
@@ -69,6 +86,15 @@ export function formatHighlight(h) {
   return `[${h.id} · Ronda ${h.round} · ${h.agent}] "${h.text}"${h.note ? ` — Nota del juez: ${h.note}` : ""}`;
 }
 
+export function formatVerdict(verdict) {
+  return [
+    verdict.agent ? `**Propuesta por ${verdict.agent}, confirmada por el juez.**` : "**Redactada por el juez.**",
+    `**Decisión:** ${verdict.summary}`,
+    verdict.reasoning && `**Fundamento:** ${verdict.reasoning}`,
+    verdict.dissents && `**Disidencias:** ${verdict.dissents}`,
+  ].filter(Boolean);
+}
+
 function formatHighlights(highlights = []) {
   if (!highlights.length) return "";
   return [
@@ -77,7 +103,6 @@ function formatHighlights(highlights = []) {
   ].join("\n");
 }
 
-// Presupuesto fijo de contexto: el prompt deja de crecer con el número de rondas.
 const DETAILED_ROUNDS = 2;
 const BRIEF_ROUNDS = 6;
 const DETAILED_CHARS = 1200;
@@ -86,6 +111,19 @@ const BRIEF_CHARS = 300;
 function clip(text, max) {
   const flat = String(text || "").replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+}
+
+function formatLatestPositions(rounds) {
+  const latest = new Map();
+  for (const round of rounds) {
+    for (const entry of round.entries) {
+      if (!entry.error) latest.set(entry.agent, { round: round.number, entry });
+    }
+  }
+  return [...latest.values()].map(({ round, entry }) => [
+    `- Ronda ${round} · ${entry.agent}: ${clip(entry.summary, DETAILED_CHARS)}`,
+    `  Disidencias: ${clip(entry.dissents, DETAILED_CHARS)}`,
+  ].join("\n")).join("\n");
 }
 
 function formatCompactHistory(rounds) {
@@ -106,13 +144,12 @@ function formatCompactHistory(rounds) {
         lines.push(`- ${entry.agent}: [ERROR] ${clip(entry.error, BRIEF_CHARS)}`);
         continue;
       }
-      lines.push(`- ${entry.agent} | Resumen: ${clip(entry.summary ?? entry.resumen, max)}`);
+      lines.push(`- ${entry.agent} | Resumen: ${clip(entry.summary, max)}`);
       if (detailed) {
-        lines.push(`  Disidencias: ${clip(entry.dissents ?? entry.disidencias, max)}`);
+        lines.push(`  Disidencias: ${clip(entry.dissents, max)}`);
       }
-      const reasoning = entry.reasoning ?? entry.razonamiento;
-      if (isLatest && reasoning) {
-        lines.push(`  Argumentos (extracto): ${clip(reasoning, DETAILED_CHARS)}`);
+      if (isLatest && entry.reasoning) {
+        lines.push(`  Argumentos (extracto): ${clip(entry.reasoning, DETAILED_CHARS)}`);
       }
     }
     return lines.join("\n");

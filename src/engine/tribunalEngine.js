@@ -13,10 +13,24 @@ export const MAX_TIMEOUT_MS = 3600000;
 export const MAX_HIGHLIGHT_CHARS = 2000;
 export const MAX_HIGHLIGHTS = 10;
 
+export const MAX_INPUT_CHARS = 20000;
+
+function assertInputSize(text, what) {
+  if (String(text || "").length > MAX_INPUT_CHARS) {
+    throw badRequest(`${what} admite hasta ${MAX_INPUT_CHARS} caracteres. Resúmelo o pasa los archivos como carpeta del proyecto.`);
+  }
+}
+
 function badRequest(message) {
   const error = new Error(message);
   error.statusCode = 400;
   return error;
+}
+
+function assertCaseOpen(session) {
+  if (session.status === "cerrada") {
+    throw badRequest(`El caso ${session.id} está cerrado tras la sentencia. Reábrelo primero para continuar.`);
+  }
 }
 
 export function resolveAgentTimeoutMs(
@@ -42,11 +56,7 @@ export function resolveAgentTimeoutMs(
 function validateTimeoutMs(timeoutMs) {
   if (timeoutMs === undefined) return undefined;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < MIN_TIMEOUT_MS || timeoutMs > MAX_TIMEOUT_MS) {
-    const error = new Error(
-      `El timeout debe estar entre ${MIN_TIMEOUT_MS / 1000} y ${MAX_TIMEOUT_MS / 1000} segundos.`
-    );
-    error.statusCode = 400;
-    throw error;
+    throw badRequest(`El timeout debe estar entre ${MIN_TIMEOUT_MS / 1000} y ${MAX_TIMEOUT_MS / 1000} segundos.`);
   }
   return timeoutMs;
 }
@@ -58,14 +68,10 @@ async function resolveWorkspaceDir(workspaceDir) {
   try {
     info = await stat(resolved);
   } catch {
-    const error = new Error(`El directorio del proyecto no existe: "${resolved}".`);
-    error.statusCode = 400;
-    throw error;
+    throw badRequest(`El directorio del proyecto no existe: "${resolved}".`);
   }
   if (!info.isDirectory()) {
-    const error = new Error(`La ruta del proyecto no es una carpeta: "${resolved}".`);
-    error.statusCode = 400;
-    throw error;
+    throw badRequest(`La ruta del proyecto no es una carpeta: "${resolved}".`);
   }
   return resolved;
 }
@@ -80,57 +86,46 @@ async function resolveImagePaths(images = []) {
     try {
       info = await stat(fullPath);
     } catch {
-      const error = new Error(`La imagen adjunta no existe: "${fullPath}".`);
-      error.statusCode = 400;
-      throw error;
+      throw badRequest(`La imagen adjunta no existe: "${fullPath}".`);
     }
     if (!info.isFile()) {
-      const error = new Error(`La ruta de imagen no es un archivo válido: "${fullPath}".`);
-      error.statusCode = 400;
-      throw error;
+      throw badRequest(`La ruta de imagen no es un archivo válido: "${fullPath}".`);
     }
     resolved.push(fullPath);
   }
   return resolved;
 }
 
-/**
- * Motor central del Tribunal.
- * Es completamente independiente de la interfaz (puede llamarse desde CLI,
- * desde una futura UI o desde un servidor MCP sin cambiar una línea aquí).
- */
 export class TribunalEngine {
   constructor({ config, store }) {
     this.config = config;
     this.store = store;
   }
 
-  /**
-   * Crea una nueva sesión hija con su cápsula de contexto, ejecuta:
-   *  - Ronda 1: apertura ciega en paralelo (Promise.all)
-   *  - Rondas de debate opcionales que usan los resúmenes previos
-   * Al terminar, la sesión queda en estado "dormida" en disco (0 procesos activos).
-   */
   async openCase({
     topic, context = "", workspaceDir = "", images = [], agents, includeDebateRound = true,
     debateRounds = includeDebateRound ? 1 : 0, timeoutMs, signal, onRound, onAgentStart, onAgentDone,
   }) {
     if (!Number.isSafeInteger(debateRounds) || debateRounds < 0 || debateRounds > MAX_DEBATE_ROUNDS) {
-      const error = new Error(
-        `El número de rondas de debate debe ser un entero no negativo (entre 0 y ${MAX_DEBATE_ROUNDS}).`
-      );
-      error.statusCode = 400;
-      throw error;
+      throw badRequest(`El número de rondas de debate debe ser un entero no negativo (entre 0 y ${MAX_DEBATE_ROUNDS}).`);
     }
 
+    assertInputSize(`${topic || ""}${context || ""}`, "El tema junto con el contexto");
     const validatedTimeout = validateTimeoutMs(timeoutMs);
     const resolvedWorkspace = await resolveWorkspaceDir(workspaceDir);
     const resolvedImages = await resolveImagePaths(images);
 
     const selectedAgents =
       Array.isArray(agents) && agents.length > 0
-        ? agents
+        ? [...new Set(agents)]
         : this.config.defaultAgents;
+
+    const unknownAgents = selectedAgents.filter((name) => !this.config.agents?.[name]);
+    if (unknownAgents.length) {
+      throw badRequest(
+        `Agente(s) no configurado(s): ${unknownAgents.join(", ")}. Disponibles: ${Object.keys(this.config.agents || {}).join(", ")}.`
+      );
+    }
 
     const id = generateSessionId();
     const now = new Date().toISOString();
@@ -150,11 +145,13 @@ export class TribunalEngine {
     };
 
     const roundOptions = { targetAgents: selectedAgents, images: resolvedImages, signal, onRound, onAgentStart, onAgentDone };
-    // Cada ronda devuelve la versión del disco, así el debate ve lo añadido entretanto (destacados).
+
     let current = session;
     try {
       current = await this.runRound(current, { ...roundOptions, roundType: "apertura" });
       for (let i = 0; i < debateRounds; i += 1) {
+
+        if (current.rounds.at(-1).entries.every((entry) => entry.error)) break;
         current = await this.runRound(current, { ...roundOptions, roundType: "debate" });
       }
       return await this.setStatus(id, "dormida");
@@ -166,11 +163,8 @@ export class TribunalEngine {
     }
   }
 
-  /**
-   * Despierta temporalmente una sesión dormida, inyecta la objeción del usuario,
-   * recoge las nuevas respuestas y vuelve a guardarla como "dormida".
-   */
   async challengeCase({ sessionId, objection, images = [], targetAgents, timeoutMs, signal, onRound, onAgentStart, onAgentDone }) {
+    assertInputSize(objection, "La objeción");
     const validatedTimeout = validateTimeoutMs(timeoutMs);
     const resolvedImages = await resolveImagePaths(images);
     return this.resumeCase(sessionId, targetAgents, {
@@ -185,10 +179,6 @@ export class TribunalEngine {
     });
   }
 
-  /**
-   * Despierta una sesión dormida para que los magistrados debatan entre sí
-   * sobre la última ronda (apertura o cuestionamiento previo).
-   */
   async debateCase({ sessionId, targetAgents, timeoutMs, signal, onRound, onAgentStart, onAgentDone }) {
     const validatedTimeout = validateTimeoutMs(timeoutMs);
     return this.resumeCase(sessionId, targetAgents, {
@@ -201,10 +191,63 @@ export class TribunalEngine {
     });
   }
 
-  /**
-   * Fija un fragmento de lo que dijo un agente. Queda en la sesión y se envía
-   * a los magistrados en cada ronda siguiente hasta que se quite.
-   */
+  async proposeVerdict({ sessionId, agent: name, signal }) {
+    const session = await this.store.load(sessionId);
+    assertCaseOpen(session);
+    const round = session.rounds.at(-1)?.number;
+    if (!round) throw badRequest("El caso necesita al menos una ronda para proponer una sentencia.");
+    if (!session.agents.includes(name)) throw badRequest(`"${name}" no participa en ${sessionId}.`);
+    const agent = createAgent(name, this.config.agents[name]);
+    const roundType = "sentencia";
+    const { summary, dissents, reasoning } = await agent.ask({
+      prompt: buildPrompt({ session, agent, roundType }),
+      topic: session.topic,
+      roundType,
+      cwd: session.workspaceDir,
+      timeoutMs: resolveAgentTimeoutMs(agent.config, {
+        sessionTimeoutMs: session.timeoutMs,
+        hasWorkspace: Boolean(session.workspaceDir),
+      }),
+      readOnly: true,
+      signal,
+    });
+    return { round, agent: name, summary, dissents, reasoning };
+  }
+
+  async recordVerdict({ sessionId, round, agent, summary, dissents = "", reasoning = "" }) {
+    if (typeof summary !== "string" || !summary.trim()) {
+      throw badRequest("La sentencia debe incluir una decisión.");
+    }
+    if (typeof dissents !== "string" || typeof reasoning !== "string") {
+      throw badRequest("Las disidencias y el fundamento deben ser texto.");
+    }
+    return this.store.update(sessionId, (session) => {
+      assertCaseOpen(session);
+      if (!session.rounds.length) throw badRequest("El caso necesita al menos una ronda para guardar una sentencia.");
+      if (session.rounds.at(-1).number !== round) {
+        throw badRequest("Ya hay rondas posteriores. Revisa el acta y redacta una sentencia para la última ronda.");
+      }
+      if (agent !== undefined && !session.agents.includes(agent)) {
+        throw badRequest(`"${agent}" no participa en ${sessionId}.`);
+      }
+      session.verdicts ??= [];
+      session.verdicts.push({
+        round, agent, summary: summary.trim(), dissents: dissents.trim(), reasoning: reasoning.trim(),
+        createdAt: new Date().toISOString(),
+      });
+      session.status = "cerrada";
+    });
+  }
+
+  async reopenCase(sessionId) {
+    return this.store.update(sessionId, (session) => {
+      if (session.status !== "cerrada") {
+        throw badRequest(`El caso ${sessionId} no está cerrado (estado actual: ${session.status}).`);
+      }
+      session.status = "dormida";
+    });
+  }
+
   async highlightCase({ sessionId, round, agent, text, note = "" }) {
     const fragment = typeof text === "string" ? text.trim() : "";
     const cleanNote = typeof note === "string" ? note.trim() : "";
@@ -212,6 +255,7 @@ export class TribunalEngine {
       throw badRequest(`El fragmento es obligatorio y, igual que la nota, admite hasta ${MAX_HIGHLIGHT_CHARS} caracteres.`);
     }
     return this.store.update(sessionId, (session) => {
+      assertCaseOpen(session);
       const roundNumber = Number(round);
       const target = session.rounds.find((r) => r.number === roundNumber);
       if (!target?.entries.some((entry) => entry.agent === agent && !entry.error)) {
@@ -235,6 +279,7 @@ export class TribunalEngine {
 
   async removeHighlight({ sessionId, highlightId }) {
     return this.store.update(sessionId, (session) => {
+      assertCaseOpen(session);
       const highlights = session.highlights || [];
       if (!highlights.some((h) => h.id === highlightId)) {
         const error = new Error(`El destacado "${highlightId}" no existe en ${sessionId}.`);
@@ -245,9 +290,6 @@ export class TribunalEngine {
     });
   }
 
-  /**
-   * Inspecciona una sesión dormida sin llamar a ninguna IA (costo 0 tokens).
-   */
   async inspectCase(sessionId) {
     return this.store.load(sessionId);
   }
@@ -292,7 +334,7 @@ export class TribunalEngine {
             cwd: session.workspaceDir,
             timeoutMs,
             images: roundImages,
-            // Un magistrado opina; nunca modifica archivos, haya o no carpeta de proyecto.
+
             readOnly: true,
             signal,
           });
@@ -301,6 +343,7 @@ export class TribunalEngine {
           return {
             agent: agent.name,
             role: agent.role,
+            ...(agent.config.model ? { model: agent.config.model } : {}),
             summary: result.summary,
             dissents: result.dissents,
             reasoning: result.reasoning,
@@ -320,6 +363,7 @@ export class TribunalEngine {
           return {
             agent: agent.name,
             role: agent.role,
+            ...(agent.config.model ? { model: agent.config.model } : {}),
             error: error.message,
             durationMs,
             timestamp: new Date().toISOString(),
@@ -328,8 +372,6 @@ export class TribunalEngine {
       })
     );
 
-    // Cada agente convierte la cancelación en una entrada con error; no se guarda
-    // como ronda válida y se corta el resto del debate.
     if (signal?.aborted) {
       const error = new Error("Ronda cancelada por el usuario.");
       error.name = "AbortError";
@@ -343,8 +385,7 @@ export class TribunalEngine {
       images: images.length ? images : undefined,
       entries,
     };
-    // La ronda se añade sobre la versión más reciente del disco: si otro proceso
-    // guardó algo mientras los agentes pensaban (p. ej. un destacado), se conserva.
+
     const commit = (fresh) => {
       round.number = fresh.rounds.length + 1;
       fresh.rounds.push(round);
@@ -366,14 +407,11 @@ export class TribunalEngine {
     });
   }
 
-  /**
-   * Ronda sobre un caso ya guardado (cuestionamiento o réplica).
-   * Los agentes se consultan sin candado; el candado solo protege cada escritura.
-   */
   async resumeCase(sessionId, targetAgents, roundOptions) {
     const session = await this.store.load(sessionId);
-    const agentsToAsk = Array.isArray(targetAgents) && targetAgents.length > 0 ? targetAgents : session.agents;
-    // Antes del try: el contexto del caso solo llega a sus magistrados, y un rechazo no lo marca «interrumpida».
+    assertCaseOpen(session);
+    const agentsToAsk = Array.isArray(targetAgents) && targetAgents.length > 0 ? [...new Set(targetAgents)] : session.agents;
+
     const outsiders = agentsToAsk.filter((name) => !session.agents.includes(name));
     if (outsiders.length) {
       throw badRequest(

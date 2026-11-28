@@ -1,10 +1,5 @@
 import { assertReadOnlyExtraArgs, BaseAgent, parseAgentOutput, runProcess } from "./baseAgent.js";
 
-/**
- * Módulo específico para Antigravity CLI (`agy`).
- * En `agy`, `-p` consume inmediatamente el siguiente argumento como prompt,
- * por lo que `--model` y `extraArgs` deben ir antes de `-p`.
- */
 export class AgyAgent extends BaseAgent {
   buildArgs(prompt, { readOnly = false } = {}) {
     const args = [];
@@ -51,6 +46,12 @@ export class AgyAgent extends BaseAgent {
       if (/"command" permission that headless mode cannot prompt for/i.test(error.message)) {
         throw new Error(
           "Antigravity bloqueó un comando porque el modo no interactivo no puede pedir permiso. Pide una revisión de archivos en solo lectura. Si necesitas el resultado de un comando, ejecútalo tú e incluye su salida en el contexto.",
+          { cause: error },
+        );
+      }
+      if (/authentication required|accounts\.google\.com\/o\/oauth2\/auth/i.test(error.message)) {
+        throw new Error(
+          "Antigravity requiere iniciar sesión. Ejecuta `agy` en tu terminal para autenticarte y vuelve a intentarlo.",
           { cause: error },
         );
       }

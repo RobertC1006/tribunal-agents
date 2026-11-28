@@ -40,6 +40,61 @@ test("el selector de proyecto permite recorrer carpetas y confirmar una ruta con
   assert.equal(await selection, projectDir);
 });
 
+test("el asistente conserva texto al volver, permite guardar y retoma el borrador desde otra instancia", async (t) => {
+  const { runOpenCaseWizard } = await import("../src/openCaseWizard.js");
+  const { SessionStore } = await import("../src/sessions/sessionStore.js");
+  const dir = await mkdtemp(path.join(os.tmpdir(), "tribunal-draft-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const config = { defaultAgents: ["sim"], agents: { sim: { type: "mock" } } };
+  const launch = async (form) => form;
+  const start = () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    input.setRawMode = () => {};
+    output.cursorTo = output.moveCursor = output.clearScreenDown = () => {};
+    const store = new SessionStore(dir);
+    const result = runOpenCaseWizard({ store, config, launch, input, output });
+    const chunks = output.iterator({ destroyOnReturn: false });
+    return {
+      result,
+      store,
+      async enter(prompt, keys) {
+        let rendered = "";
+        while (!rendered.includes(prompt)) {
+          const { value } = await chunks.next();
+          rendered += value.toString();
+        }
+        for (const key of keys) {
+          if (key === "escape") input.emit("keypress", "", { name: "escape" });
+          else input.write(key);
+        }
+      },
+    };
+  };
+
+  const first = start();
+  await first.enter("Tema del caso", ["Caso de prueba\r"]);
+  await first.enter("Contexto (opcional)", ["Contexto sin enviar", "escape"]);
+  await first.enter("Tema del caso", ["\r"]);
+  await first.enter("Contexto (opcional)", ["\x03"]);
+  await first.enter("Salir del asistente", ["\x1b[B", "\r"]);
+  assert.equal(await first.result, null);
+  assert.deepEqual(await first.store.list(), []);
+  assert.equal((await first.store.loadOpenDraft()).form.context, "Contexto sin enviar");
+
+  const resumed = start();
+  await resumed.enter("Borrador guardado", ["\r"]);
+  await resumed.enter("Contexto (opcional)", ["\r"]);
+  await resumed.enter("Carpeta del proyecto", ["\r"]);
+  await resumed.enter("Imágenes adjuntas", ["\r"]);
+  await resumed.enter("Participantes del caso", ["\r"]);
+  await resumed.enter("Rondas de debate", ["\r"]);
+  await resumed.enter("Timeout por agente", ["\r"]);
+  await resumed.enter("Preparar caso", ["\r"]);
+  assert.equal((await resumed.result).context, "Contexto sin enviar");
+  assert.equal(await resumed.store.loadOpenDraft(), null);
+});
+
 test("agentColor diferencia agentes por proveedor (claude, codex, agy, ollama, mock)", () => {
   const agents = {
     claude: { type: "claude", model: "claude-opus-5-5" },

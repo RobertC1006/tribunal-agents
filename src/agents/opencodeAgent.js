@@ -1,11 +1,5 @@
 import { appendPromptArg, assertReadOnlyExtraArgs, BaseAgent, parseAgentOutput, runProcess } from "./baseAgent.js";
 
-/**
- * Módulo específico para OpenCode CLI (`opencode run`).
- * El esfuerzo de razonamiento va dentro del modelo como variante
- * (`proveedor/modelo#high`), porque cada modelo define las suyas.
- * Requiere stdin cerrado: con stdin abierto `opencode run` espera leerlo.
- */
 export class OpencodeAgent extends BaseAgent {
   buildArgs(prompt, images = [], { readOnly = false } = {}) {
     const args = ["run"];

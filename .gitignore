@@ -1,5 +1,7 @@
 node_modules/
 /sessions/
 tribunal.config.json
+.borrador-cli.json*
+COMENTARIOS.md
 .env
 *.log

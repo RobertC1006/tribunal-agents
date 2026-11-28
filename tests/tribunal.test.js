@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -133,4 +134,63 @@ test("flujo completo: abrir caso, quedar dormida, inspeccionar y cuestionar", as
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
+});
+
+test("una propuesta solo se registra al confirmarla y queda ligada a la ronda revisada", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "tribunal-verdict-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const config = {
+    defaultAgents: ["sim"],
+    agents: { sim: { type: "mock" }, externo: { type: "mock" } },
+  };
+  const store = new SessionStore(dir);
+  const engine = new TribunalEngine({ config, store });
+  const { id } = await engine.openCase({ topic: "¿Cómo ampliar el plazo?", debateRounds: 1 });
+
+  await assert.rejects(engine.proposeVerdict({ sessionId: id, agent: "externo" }), /no participa/);
+  const proposal = await engine.proposeVerdict({ sessionId: id, agent: "sim" });
+  assert.equal(proposal.agent, "sim");
+  assert.equal(proposal.round, 2);
+  assert.match(proposal.summary, /cierre simulado/);
+  const before = await engine.inspectCase(id);
+  assert.equal(before.verdicts, undefined);
+  assert.equal(before.rounds.length, 2);
+
+  const confirmed = await engine.recordVerdict({ sessionId: id, ...proposal });
+  assert.equal(confirmed.status, "cerrada");
+  assert.equal(confirmed.verdicts[0].summary, proposal.summary);
+  assert.match(await readFile(store.getMarkdownPath(id), "utf8"), /Sentencia del juez · ronda 2/);
+
+  await assert.rejects(engine.debateCase({ sessionId: id }), /cerrado tras la sentencia/);
+  await engine.reopenCase(id);
+
+  const reopened = await engine.debateCase({ sessionId: id });
+  assert.equal(reopened.verdicts[0].round, 2);
+  await assert.rejects(engine.recordVerdict({ sessionId: id, ...proposal }), /rondas posteriores/);
+  assert.equal((await engine.inspectCase(id)).verdicts.length, 1);
+});
+
+test("la CLI guarda una sentencia redactada por el juez y la muestra al leer el caso", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "tribunal-verdict-cli-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const configPath = path.join(dir, "config.json");
+  const config = {
+    sessionsDir: dir,
+    defaultAgents: ["sim"],
+    agents: { sim: { type: "mock" } },
+  };
+  await writeFile(configPath, JSON.stringify(config));
+  const store = new SessionStore(dir);
+  const engine = new TribunalEngine({ config, store });
+  const { id } = await engine.openCase({ topic: "¿Cómo cerrar el caso?", debateRounds: 0 });
+  const cli = (...args) => execFileSync(process.execPath, ["src/index.js", ...args], {
+    env: { ...process.env, TRIBUNAL_CONFIG: configPath }, encoding: "utf8",
+  });
+
+  cli("sentencia", id, "Conservar el límite y guardar las respuestas completadas.");
+  const saved = await store.load(id);
+  assert.equal(saved.rounds.length, 1);
+  assert.equal(saved.verdicts[0].agent, undefined);
+  assert.match(cli("ver", id), /Sentencia del juez · ronda 1/);
+  assert.match(cli("ver", id), /Conservar el límite y guardar las respuestas completadas/);
 });
