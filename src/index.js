@@ -80,6 +80,11 @@ async function main() {
     return;
   }
 
+  if (command === "reabrir") {
+    await handleReopen({ args, engine, isInteractive });
+    return;
+  }
+
   if (command === "destacar") {
     await handleHighlight({ args, config, engine, isInteractive });
     return;
@@ -141,17 +146,29 @@ async function runMainMenu() {
 
 async function promptSessionFollowUp(sessionId, { config, engine, store }) {
   while (true) {
-    const next = await select(`¿Qué deseas hacer con ${sessionId}?`, [
-      { value: "cuestionar", label: "Escribir cuestionamiento", detail: "envía una objeción o repregunta como juez", color: 95 },
-      { value: "debatir", label: "Redebatir última ronda", detail: "los magistrados se replican entre sí", color: 93 },
-      { value: "destacar", label: "Destacar un fragmento", detail: "fíjalo para que los agentes lo aborden", color: 96 },
-      { value: "sentencia", label: "Dictar sentencia", detail: "redáctala o elige un magistrado", color: 92 },
-      { value: "volver", label: "Dejar dormida y volver al menú", detail: "0 memoria · guardada en disco", color: 90 },
-    ]);
+    const current = await engine.inspectCase(sessionId);
+    const options =
+      current.status === "cerrada"
+        ? [
+            { value: "reabrir", label: "Reabrir caso", detail: "vuelve a habilitar cuestionamientos, réplicas y destacados", color: 92 },
+            { value: "volver", label: "Volver al menú", detail: "caso cerrado · guardado en disco", color: 90 },
+          ]
+        : [
+            { value: "cuestionar", label: "Escribir cuestionamiento", detail: "envía una objeción o repregunta como juez", color: 95 },
+            { value: "debatir", label: "Redebatir última ronda", detail: "los magistrados se replican entre sí", color: 93 },
+            { value: "destacar", label: "Destacar un fragmento", detail: "fíjalo para que los agentes lo aborden", color: 96 },
+            { value: "sentencia", label: "Dictar sentencia", detail: "redáctala o elige un magistrado", color: 92 },
+            { value: "volver", label: "Dejar dormida y volver al menú", detail: "0 memoria · guardada en disco", color: 90 },
+          ];
+
+    const next = await select(`¿Qué deseas hacer con ${sessionId}?`, options);
     if (!next || next === "volver") return;
 
     try {
-      if (next === "cuestionar") {
+      if (next === "reabrir") {
+        await engine.reopenCase(sessionId);
+        console.log(`\n${colorize("✓", "1;92")} Caso ${sessionId} reabierto (estado: dormida).\n`);
+      } else if (next === "cuestionar") {
         await handleChallenge({ args: [sessionId], config, engine, store, isInteractive: true });
       } else if (next === "debatir") {
         await handleDebate({ args: [sessionId], config, engine, store, isInteractive: true });
@@ -164,6 +181,19 @@ async function promptSessionFollowUp(sessionId, { config, engine, store }) {
       console.error(`\n${colorize("Error:", "1;91")} ${error.message}`);
     }
   }
+}
+
+async function handleReopen({ args, engine, isInteractive }) {
+  let [sessionId] = args;
+  if (!sessionId && isInteractive) {
+    sessionId = await pickSession(engine, "Elige el caso cerrado que deseas reabrir");
+    if (!sessionId) return;
+  }
+  if (!sessionId) {
+    throw new Error("Uso: pnpm start reabrir <sessionId>");
+  }
+  const reopened = await engine.reopenCase(sessionId);
+  console.log(`\n${colorize("✓", "1;92")} Caso ${reopened.id} reabierto (estado: ${reopened.status}).\n`);
 }
 
 async function withAbortOnSigint(fn) {
@@ -584,7 +614,8 @@ ${colorize("Comandos directos:", "1;93")}
   pnpm start debatir [id]  ${colorize("(lanza una ronda de réplica entre agentes)", 90)}
   pnpm start destacar [id] [ronda] [agente] "[fragmento]" "[nota]"  ${colorize("(fija un fragmento para las próximas rondas)", 90)}
   pnpm start quitar-destacado <id> <idDestacado>
-  pnpm start sentencia [id] ["<decisión>"]         (dicta o confirma una sentencia)
+  pnpm start sentencia [id] ["<decisión>"]         (dicta o confirma una sentencia y cierra el caso)
+  pnpm start reabrir [id]  ${colorize("(reabre un caso cerrado tras la sentencia)", 90)}
   pnpm start agentes       ${colorize("(lista perfiles con sus colores, modelos y timeout)", 90)}
   pnpm start configurar    ${colorize("(añadir perfil, cambiar modelo, clonar, predeterminados, eliminar o timeout)", 90)}
 `);

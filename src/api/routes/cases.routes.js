@@ -195,6 +195,16 @@ export function createCasesRouter() {
     }
   });
 
+  router.post("/:sessionId/reabrir", async (req, res, next) => {
+    try {
+      const { engine } = req.tribunal;
+      const session = await engine.reopenCase(req.params.sessionId);
+      res.json({ ok: true, data: session });
+    } catch (error) {
+      next(notFound(error, req.params.sessionId));
+    }
+  });
+
   return router;
 }
 

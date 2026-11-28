@@ -52,7 +52,7 @@ function createFakeDoc() {
     "sidebar", "canvas", "brandHome", "toggleSidebarBtn", "refreshBtn", "newCaseBtn",
     "searchInput", "sessionList", "topbarTitle", "topbarMeta", "scrollArea", "centerCol",
     "suggestionsWrap", "optionsDrawer", "optionsBtn", "agentPills", "composerError",
-    "pendingStrip", "fileInput", "attachBtn", "composerForm", "mainInput", "cancelBtn",
+    "pendingStrip", "fileInput", "attachBtn", "composerForm", "mainInput", "cancelBtn", "reopenBtn",
     "debateBtn", "sendBtn", "contextInput", "workspaceInput", "roundsInput", "timeoutInput",
   ];
   const map = new Map(ids.map((id) => [id, createFakeElement(id)]));
@@ -286,4 +286,41 @@ test("triggerDebate muestra el error al fallar y renderSession preserva autoría
   await viewer.triggerDebate();
   assert.equal(viewer.els.composerError.hidden, false);
   assert.match(viewer.els.composerError.innerHTML, /Cuota agotada/);
+});
+
+test("en un caso cerrado el visor bloquea acciones y solo ofrece Reabrir caso", async () => {
+  const closedSession = {
+    id: "caso-C",
+    topic: "Caso sentenciado",
+    status: "cerrada",
+    agents: ["claude"],
+    rounds: [{ number: 1, type: "apertura", entries: [{ agent: "claude", summary: "Postura" }] }],
+    verdicts: [{ round: 1, summary: "Decisión final" }],
+  };
+  const reopenedSession = { ...closedSession, status: "dormida" };
+
+  const fetchImpl = async (url, options = {}) => {
+    if (url === "/api/casos/caso-C") return jsonResponse({ ok: true, data: closedSession });
+    if (url === "/api/casos/caso-C/reabrir" && options.method === "POST") {
+      return jsonResponse({ ok: true, data: reopenedSession });
+    }
+    if (url === "/api/casos") return jsonResponse({ ok: true, data: [] });
+    if (url === "/api/agentes") return jsonResponse({ ok: true, data: { agents: [] } });
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+
+  const viewer = initViewer({ doc: createFakeDoc(), fetchImpl, autoLoad: false });
+  await viewer.selectSession("caso-C");
+
+  assert.equal(viewer.els.sendBtn.disabled, true);
+  assert.equal(viewer.els.mainInput.disabled, true);
+  assert.equal(viewer.els.debateBtn.hidden, true);
+  assert.equal(viewer.els.reopenBtn.hidden, false);
+
+  await viewer.reopenCurrentCase();
+  assert.equal(viewer.state.selectedSession.status, "dormida");
+  assert.equal(viewer.els.sendBtn.disabled, false);
+  assert.equal(viewer.els.mainInput.disabled, false);
+  assert.equal(viewer.els.debateBtn.hidden, false);
+  assert.equal(viewer.els.reopenBtn.hidden, true);
 });

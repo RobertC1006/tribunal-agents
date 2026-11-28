@@ -805,6 +805,16 @@ mark.hl {
   color: var(--error);
 }
 
+.reopen-btn {
+  border-color: rgba(183, 154, 107, 0.5);
+  color: var(--brass);
+}
+
+.reopen-btn:hover:not(:disabled) {
+  background: rgba(183, 154, 107, 0.15);
+  color: var(--text);
+}
+
 .composer-box {
   background: rgba(26, 22, 19, 0.9);
   backdrop-filter: blur(14px);

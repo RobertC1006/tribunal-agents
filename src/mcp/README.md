@@ -8,7 +8,8 @@ El servidor MCP ([server.js](server.js)) corre sobre `stdio` sin dependencias ex
 - `destacar_fragmento(sessionId, round, agent, text, note?)` — fija lo que dijo un agente para que todos lo aborden en las próximas rondas
 - `quitar_destacado(sessionId, highlightId)`
 - `proponer_sentencia(sessionId, agent)` — pide a un magistrado una propuesta de sentencia sobre la última ronda (sin guardarla aún)
-- `registrar_sentencia(sessionId, round, summary, agent?, reasoning?, dissents?)` — guarda la sentencia confirmada del juez en el acta
+- `registrar_sentencia(sessionId, round, summary, agent?, reasoning?, dissents?)` — guarda la sentencia confirmada del juez en el acta y cierra el caso
+- `reabrir_caso(sessionId)` — reabre un caso cerrado tras una sentencia para volver a habilitar rondas y destacados
 - `inspeccionar_caso(sessionId)`
 - `listar_casos()`
 - `listar_agentes()`

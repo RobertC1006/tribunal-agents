@@ -64,7 +64,8 @@ Herramientas que expone:
 | `cuestionar_caso` | Despierta un caso con una objeción tuya. |
 | `debatir_caso` | Lanza otra ronda de debate sobre un caso. |
 | `destacar_fragmento` / `quitar_destacado` | Fija (o quita) una frase de un magistrado para que todos la aborden en las rondas siguientes. |
-| `proponer_sentencia` / `registrar_sentencia` | Pide a un magistrado una propuesta de sentencia (sin guardar) y registra la decisión final del juez. |
+| `proponer_sentencia` / `registrar_sentencia` | Pide a un magistrado una propuesta de sentencia (sin guardar) y registra la decisión final del juez (cierra el caso). |
+| `reabrir_caso` | Reabre un caso cerrado tras una sentencia para seguir debatiendo o cuestionando. |
 | `inspeccionar_caso` / `listar_casos` | Lee actas guardadas sin llamar a ninguna IA. |
 | `listar_agentes` | Muestra los perfiles configurados. |
 
@@ -181,7 +182,8 @@ agent-tribunal cuestionar [sessionId] "<objeción>" "[agentes]"
 agent-tribunal debatir [sessionId] "[agentes]"   # Otra ronda de debate
 agent-tribunal destacar                          # Fija un fragmento de un magistrado
 agent-tribunal quitar-destacado [sessionId] [id] # Quita un fragmento destacado
-agent-tribunal sentencia [sessionId]             # Pide propuesta o redacta sentencia del juez
+agent-tribunal sentencia [sessionId]             # Pide propuesta o redacta sentencia (cierra el caso)
+agent-tribunal reabrir [sessionId]               # Reabre un caso cerrado tras la sentencia
 agent-tribunal agentes                           # Perfiles, modelos y tiempos
 agent-tribunal configurar                        # Añadir, cambiar o eliminar perfiles
 ```
@@ -201,6 +203,7 @@ Disponible cuando corre el visor web:
 - `DELETE /api/casos/:sessionId/destacados/:highlightId`
 - `POST /api/casos/:sessionId/sentencia/proponer` — `{ "agent": "claude" }`
 - `POST /api/casos/:sessionId/sentencia` — `{ "round": 1, "summary": "Decisión final", "reasoning": "opcional", "dissents": "opcional" }`
+- `POST /api/casos/:sessionId/reabrir` — reabre un caso cerrado tras la sentencia
 
 ## Estabilidad (`0.x`)
 

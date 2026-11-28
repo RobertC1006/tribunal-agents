@@ -157,8 +157,12 @@ test("una propuesta solo se registra al confirmarla y queda ligada a la ronda re
   assert.equal(before.rounds.length, 2);
 
   const confirmed = await engine.recordVerdict({ sessionId: id, ...proposal });
+  assert.equal(confirmed.status, "cerrada");
   assert.equal(confirmed.verdicts[0].summary, proposal.summary);
   assert.match(await readFile(store.getMarkdownPath(id), "utf8"), /Sentencia del juez · ronda 2/);
+
+  await assert.rejects(engine.debateCase({ sessionId: id }), /cerrado tras la sentencia/);
+  await engine.reopenCase(id);
 
   const reopened = await engine.debateCase({ sessionId: id });
   assert.equal(reopened.verdicts[0].round, 2);

@@ -27,6 +27,7 @@ async function startServer() {
     console.log(`   - DELETE /api/casos/:sessionId/destacados/:highlightId`);
     console.log(`   - POST /api/casos/:sessionId/sentencia/proponer`);
     console.log(`   - POST /api/casos/:sessionId/sentencia`);
+    console.log(`   - POST /api/casos/:sessionId/reabrir`);
   });
 }
 

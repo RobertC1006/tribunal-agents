@@ -159,6 +159,18 @@ const TOOLS = [
     },
   },
   {
+    name: "reabrir_caso",
+    description:
+      "Reabre un caso cerrado tras una sentencia para volver a habilitar cuestionamientos, réplicas, destacados y nuevas sentencias. No llama a ninguna IA.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string", description: "ID del caso cerrado." },
+      },
+      required: ["sessionId"],
+    },
+  },
+  {
     name: "inspeccionar_caso",
     description: "Lee el acta completa de una sesión guardada en disco sin llamar a ninguna IA (0 tokens).",
     inputSchema: {
@@ -275,6 +287,14 @@ async function handleToolCall(name, args = {}, signal) {
       throw new Error("Los argumentos 'sessionId', 'round' y 'summary' son obligatorios.");
     }
     const session = await engine.recordVerdict({ sessionId, round, agent, summary, dissents, reasoning });
+    return formatSessionForMcp(session, store);
+  }
+
+  if (name === "reabrir_caso") {
+    if (!args.sessionId) {
+      throw new Error("El argumento 'sessionId' es obligatorio.");
+    }
+    const session = await engine.reopenCase(args.sessionId);
     return formatSessionForMcp(session, store);
   }
 

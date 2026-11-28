@@ -129,6 +129,7 @@ test("servidor MCP responde initialize, tools/list y ejecuta abrir_caso, listar_
       "listar_casos",
       "proponer_sentencia",
       "quitar_destacado",
+      "reabrir_caso",
       "registrar_sentencia",
     ]);
 
@@ -192,6 +193,14 @@ test("servidor MCP responde initialize, tools/list y ejecuta abrir_caso, listar_
     });
     assert.equal(recRes.result.isError, undefined);
     assert.match(recRes.result.content[0].text, /Sentencia del juez · ronda 3[\s\S]*Usar MCP con límites claros/);
+    assert.match(recRes.result.content[0].text, /\*\*Estado:\*\* `cerrada`/);
+
+    const reopenRes = await rpc(10, "tools/call", {
+      name: "reabrir_caso",
+      arguments: { sessionId: idMatch[0] },
+    });
+    assert.equal(reopenRes.result.isError, undefined);
+    assert.match(reopenRes.result.content[0].text, /\*\*Estado:\*\* `dormida`/);
   } finally {
     child.kill("SIGTERM");
     await rm(tempDir, { recursive: true, force: true });

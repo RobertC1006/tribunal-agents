@@ -27,6 +27,12 @@ function badRequest(message) {
   return error;
 }
 
+function assertCaseOpen(session) {
+  if (session.status === "cerrada") {
+    throw badRequest(`El caso ${session.id} está cerrado tras la sentencia. Reábrelo primero para continuar.`);
+  }
+}
+
 export function resolveAgentTimeoutMs(
   agentConfig = {},
   { sessionTimeoutMs, roundTimeoutMs, hasWorkspace = false } = {},
@@ -187,6 +193,7 @@ export class TribunalEngine {
 
   async proposeVerdict({ sessionId, agent: name, signal }) {
     const session = await this.store.load(sessionId);
+    assertCaseOpen(session);
     const round = session.rounds.at(-1)?.number;
     if (!round) throw badRequest("El caso necesita al menos una ronda para proponer una sentencia.");
     if (!session.agents.includes(name)) throw badRequest(`"${name}" no participa en ${sessionId}.`);
@@ -215,6 +222,7 @@ export class TribunalEngine {
       throw badRequest("Las disidencias y el fundamento deben ser texto.");
     }
     return this.store.update(sessionId, (session) => {
+      assertCaseOpen(session);
       if (!session.rounds.length) throw badRequest("El caso necesita al menos una ronda para guardar una sentencia.");
       if (session.rounds.at(-1).number !== round) {
         throw badRequest("Ya hay rondas posteriores. Revisa el acta y redacta una sentencia para la última ronda.");
@@ -227,6 +235,16 @@ export class TribunalEngine {
         round, agent, summary: summary.trim(), dissents: dissents.trim(), reasoning: reasoning.trim(),
         createdAt: new Date().toISOString(),
       });
+      session.status = "cerrada";
+    });
+  }
+
+  async reopenCase(sessionId) {
+    return this.store.update(sessionId, (session) => {
+      if (session.status !== "cerrada") {
+        throw badRequest(`El caso ${sessionId} no está cerrado (estado actual: ${session.status}).`);
+      }
+      session.status = "dormida";
     });
   }
 
@@ -237,6 +255,7 @@ export class TribunalEngine {
       throw badRequest(`El fragmento es obligatorio y, igual que la nota, admite hasta ${MAX_HIGHLIGHT_CHARS} caracteres.`);
     }
     return this.store.update(sessionId, (session) => {
+      assertCaseOpen(session);
       const roundNumber = Number(round);
       const target = session.rounds.find((r) => r.number === roundNumber);
       if (!target?.entries.some((entry) => entry.agent === agent && !entry.error)) {
@@ -260,6 +279,7 @@ export class TribunalEngine {
 
   async removeHighlight({ sessionId, highlightId }) {
     return this.store.update(sessionId, (session) => {
+      assertCaseOpen(session);
       const highlights = session.highlights || [];
       if (!highlights.some((h) => h.id === highlightId)) {
         const error = new Error(`El destacado "${highlightId}" no existe en ${sessionId}.`);
@@ -389,6 +409,7 @@ export class TribunalEngine {
 
   async resumeCase(sessionId, targetAgents, roundOptions) {
     const session = await this.store.load(sessionId);
+    assertCaseOpen(session);
     const agentsToAsk = Array.isArray(targetAgents) && targetAgents.length > 0 ? [...new Set(targetAgents)] : session.agents;
 
     const outsiders = agentsToAsk.filter((name) => !session.agents.includes(name));

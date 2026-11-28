@@ -147,6 +147,39 @@ test("API: POST /sentencia/proponer y POST /sentencia completan el ciclo de sent
       const recJson = await rec.json();
       assert.equal(recJson.data.verdicts.length, 1);
       assert.equal(recJson.data.verdicts[0].summary, "Aprobar la propuesta.");
+      assert.equal(recJson.data.status, "cerrada");
+
+      // Mientras está cerrada, rechaza cuestionar, debatir, destacar y otra sentencia con 400
+      const blockedChallenge = await fetch(`${base}/api/casos/${id}/cuestionar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ objection: "Intento en caso cerrado" }),
+      });
+      assert.equal(blockedChallenge.status, 400);
+
+      const blockedDebate = await fetch(`${base}/api/casos/${id}/debatir`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      assert.equal(blockedDebate.status, 400);
+
+      // Reabrir devuelve el caso a estado dormida y vuelve a permitir rondas
+      const reopened = await fetch(`${base}/api/casos/${id}/reabrir`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      assert.equal(reopened.status, 200);
+      const reopenedJson = await reopened.json();
+      assert.equal(reopenedJson.data.status, "dormida");
+
+      const allowedChallenge = await fetch(`${base}/api/casos/${id}/cuestionar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ objection: "Ahora sí tras reabrir" }),
+      });
+      assert.equal(allowedChallenge.status, 200);
     });
   } finally {
     await rm(tempDir, { recursive: true, force: true });

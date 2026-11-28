@@ -138,6 +138,7 @@ export function initViewer({
     composerForm: doc.getElementById("composerForm"),
     mainInput: doc.getElementById("mainInput"),
     cancelBtn: doc.getElementById("cancelBtn"),
+    reopenBtn: doc.getElementById("reopenBtn"),
     debateBtn: doc.getElementById("debateBtn"),
     sendBtn: doc.getElementById("sendBtn"),
     contextInput: doc.getElementById("contextInput"),
@@ -162,8 +163,16 @@ export function initViewer({
   function updateActionButtons() {
     const locked = state.busy || state.loadingSession;
     const canActOnSelected = Boolean(state.selectedId && state.selectedSession?.id === state.selectedId);
-    els.sendBtn.disabled = locked || (Boolean(state.selectedId) && !canActOnSelected);
-    els.debateBtn.disabled = locked || !canActOnSelected;
+    const isClosed = Boolean(canActOnSelected && state.selectedSession?.status === "cerrada");
+    els.sendBtn.disabled = locked || isClosed || (Boolean(state.selectedId) && !canActOnSelected);
+    els.debateBtn.disabled = locked || isClosed || !canActOnSelected;
+    els.debateBtn.hidden = !canActOnSelected || isClosed;
+    if (els.reopenBtn) {
+      els.reopenBtn.hidden = !isClosed;
+      els.reopenBtn.disabled = locked;
+    }
+    els.mainInput.disabled = isClosed;
+    els.attachBtn.disabled = isClosed;
     els.cancelBtn.hidden = !state.busy;
   }
 
@@ -282,13 +291,17 @@ export function initViewer({
 
   function renderSession(session, { preserveScroll = false } = {}) {
     const prevScrollTop = preserveScroll ? els.scrollArea.scrollTop : null;
+    const isClosed = session.status === "cerrada";
     els.topbarTitle.textContent = session.topic;
     els.topbarMeta.innerHTML = `<span>${escapeHtml(session.id)}</span><span>·</span><span>${escapeHtml(session.agents.join(", "))}</span>`;
     els.suggestionsWrap.hidden = true;
-    els.debateBtn.hidden = false;
+    els.debateBtn.hidden = isClosed;
+    if (els.reopenBtn) els.reopenBtn.hidden = !isClosed;
     els.optionsDrawer.classList.remove("open");
     els.optionsBtn.setAttribute?.("aria-expanded", "false");
-    els.mainInput.placeholder = "Escribe una objeción o pregunta como juez (Ctrl+V para captura)...";
+    els.mainInput.placeholder = isClosed
+      ? "Caso cerrado tras la sentencia. Pulsa «Reabrir caso» para continuar."
+      : "Escribe una objeción o pregunta como juez (Ctrl+V para captura)...";
 
     const blocks = [
       `<div class="case-banner">
@@ -372,7 +385,7 @@ export function initViewer({
                 <blockquote>“${escapeHtml(h.text)}”</blockquote>
                 ${h.note ? `<div class="hl-meta">Nota: ${escapeHtml(h.note)}</div>` : ""}
               </div>
-              <button type="button" class="hl-remove" data-hl="${escapeHtml(h.id)}" title="Quitar destacado" aria-label="Quitar destacado ${escapeHtml(h.id)}">✕</button>
+              ${isClosed ? "" : `<button type="button" class="hl-remove" data-hl="${escapeHtml(h.id)}" title="Quitar destacado" aria-label="Quitar destacado ${escapeHtml(h.id)}">✕</button>`}
             </div>`).join("")
           : `<div class="hl-meta">Selecciona texto en la respuesta de un agente para destacarlo. Los agentes lo recibirán en la próxima ronda.</div>`}
       </section>
@@ -421,7 +434,7 @@ export function initViewer({
       const range = selection.rangeCount ? selection.getRangeAt(0) : null;
       const anchor = range?.commonAncestorContainer;
       const card = (anchor?.nodeType === 1 ? anchor : anchor?.parentElement)?.closest(".agent-card[data-round]");
-      if (!text || !card || !state.selectedId || state.selectedSession?.id !== state.selectedId) {
+      if (!text || !card || !state.selectedId || state.selectedSession?.id !== state.selectedId || state.selectedSession?.status === "cerrada") {
         closeHighlightPopover();
         return;
       }
@@ -603,7 +616,7 @@ export function initViewer({
     if (!text || state.busy || state.loadingSession) return;
 
     const targetId = state.selectedId;
-    if (targetId && state.selectedSession?.id !== targetId) return;
+    if (targetId && (state.selectedSession?.id !== targetId || state.selectedSession?.status === "cerrada")) return;
 
     const uploads = [...state.uploads];
     const controller = new AbortController();
@@ -715,6 +728,31 @@ export function initViewer({
     }
   }
 
+  async function reopenCurrentCase() {
+    const targetId = state.selectedId;
+    if (!targetId || state.busy || state.loadingSession || state.selectedSession?.status !== "cerrada") return;
+    try {
+      clearError();
+      const updated = await api(`/api/casos/${encodeURIComponent(targetId)}/reabrir`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (state.selectedId === targetId) {
+        state.selectedSession = updated;
+        updateActionButtons();
+        renderSession(updated, { preserveScroll: true });
+      }
+      try {
+        await refreshLists();
+      } catch {
+        showError("Caso reabierto correctamente, pero falló al refrescar la lista. Pulsa ↻ para actualizar.", { notice: true });
+      }
+    } catch (err) {
+      showError(`Error al reabrir el caso: ${err.message}`);
+    }
+  }
+
   els.toggleSidebarBtn.addEventListener?.("click", () => els.sidebar.classList.toggle("collapsed"));
   els.brandHome.addEventListener?.("click", showWelcome);
   els.newCaseBtn.addEventListener?.("click", () => {
@@ -752,6 +790,7 @@ export function initViewer({
 
   els.composerForm.addEventListener?.("submit", submitComposer);
   els.debateBtn.addEventListener?.("click", triggerDebate);
+  els.reopenBtn?.addEventListener?.("click", reopenCurrentCase);
 
   if (autoLoad) {
     loadAll().catch((err) => {
@@ -771,6 +810,7 @@ export function initViewer({
     renderPendingUploads,
     submitComposer,
     triggerDebate,
+    reopenCurrentCase,
     showError,
     clearError,
   };
