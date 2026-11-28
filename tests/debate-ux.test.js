@@ -172,7 +172,7 @@ test("servidor MCP comparte lock entre llamadas concurrentes y expone debatir_ca
     const finalText = debateRes.result.content[0].text;
     assert.match(finalText, /Objeción MCP 1/);
     assert.match(finalText, /Objeción MCP 2/);
-    assert.match(finalText, /Ronda 4 · DEBATE/);
+    assert.match(finalText, /Ronda 4 — debate/);
   } finally {
     child.kill("SIGTERM");
     await rm(tempDir, { recursive: true, force: true });

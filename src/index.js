@@ -1,13 +1,15 @@
 #!/usr/bin/env node
+import path from "node:path";
 import { loadConfig } from "./config/loadConfig.js";
 import { editConfig, printAgents } from "./config/configEditor.js";
 import { TribunalEngine } from "./engine/tribunalEngine.js";
+import { runOpenCaseWizard } from "./openCaseWizard.js";
+import { formatVerdict } from "./sessions/contextBuilder.js";
 import { SessionStore } from "./sessions/sessionStore.js";
 import {
   agentColor,
   agentOptions,
   askLine,
-  askWorkspace,
   banner,
   colorize,
   createRoundProgress,
@@ -77,6 +79,11 @@ async function main() {
     return;
   }
 
+  if (command === "sentencia") {
+    await handleVerdict({ args, config, engine, isInteractive });
+    return;
+  }
+
   if (command === "destacar") {
     await handleHighlight({ args, config, engine, isInteractive });
     return;
@@ -107,7 +114,7 @@ async function runMainMenu() {
     const cases = await engine.listCases();
 
     const action = await select("¿Qué quieres hacer?", [
-      { value: "abrir", label: "Abrir nuevo caso", detail: `${config.defaultAgents.join(", ")}`, color: 96 },
+      { value: "abrir", label: "Abrir o retomar un caso", detail: `${config.defaultAgents.join(", ")}`, color: 96 },
       { value: "ver", label: "Ver o cuestionar un caso", detail: `${cases.length} guardados`, color: 93 },
       { value: "agentes", label: "Ver agentes configurados", detail: `${Object.keys(config.agents).length} perfiles`, color: 92 },
       { value: "configurar", label: "Configurar modelos y perfiles", detail: "añadir, cambiar o eliminar", color: 95 },
@@ -142,15 +149,23 @@ async function promptSessionFollowUp(sessionId, { config, engine, store }) {
       { value: "cuestionar", label: "Escribir cuestionamiento", detail: "envía una objeción o repregunta como juez", color: 95 },
       { value: "debatir", label: "Redebatir última ronda", detail: "los magistrados se replican entre sí", color: 93 },
       { value: "destacar", label: "Destacar un fragmento", detail: "fíjalo para que los agentes lo aborden", color: 96 },
+      { value: "sentencia", label: "Dictar sentencia", detail: "redáctala o elige un magistrado", color: 92 },
       { value: "volver", label: "Dejar dormida y volver al menú", detail: "0 memoria · guardada en disco", color: 90 },
     ]);
     if (!next || next === "volver") return;
-    if (next === "cuestionar") {
-      await handleChallenge({ args: [sessionId], config, engine, store, isInteractive: true });
-    } else if (next === "debatir") {
-      await handleDebate({ args: [sessionId], config, engine, store, isInteractive: true });
-    } else if (next === "destacar") {
-      await handleHighlight({ args: [sessionId], config, engine, isInteractive: true });
+    // Un error de una acción se muestra y se vuelve a este menú, sin cerrar la CLI.
+    try {
+      if (next === "cuestionar") {
+        await handleChallenge({ args: [sessionId], config, engine, store, isInteractive: true });
+      } else if (next === "debatir") {
+        await handleDebate({ args: [sessionId], config, engine, store, isInteractive: true });
+      } else if (next === "destacar") {
+        await handleHighlight({ args: [sessionId], config, engine, isInteractive: true });
+      } else if (next === "sentencia") {
+        await handleVerdict({ args: [sessionId], config, engine, isInteractive: true });
+      }
+    } catch (error) {
+      console.error(`\n${colorize("Error:", "1;91")} ${error.message}`);
     }
   }
 }
@@ -167,38 +182,29 @@ async function withAbortOnSigint(fn) {
 }
 
 async function handleOpen({ args, config, engine, store, isInteractive }) {
-  let [topic, context = "", agentsCsv, debateRounds = "1", workspaceDir = "", timeoutSec = ""] = args;
-  let agents = parseAgentNames(agentsCsv);
-  let images = [];
-
   if (!args.length && isInteractive) {
-    topic = await askLine("Tema del caso (Enter para volver):");
-    if (!topic) return null;
-    context = await askLine("Contexto (opcional):");
-    if (context === undefined) return null;
-    workspaceDir = await askWorkspace();
-    if (workspaceDir === undefined) return null;
-    const imagesInput = await askLine("Imágenes adjuntas (rutas separadas por coma, Enter para omitir):");
-    if (imagesInput === undefined) return null;
-    images = parseImagePaths(imagesInput);
-    agents = await select(
-      "Participantes del caso",
-      agentOptions(config.agents, config.defaultAgents),
-      { selected: config.defaultAgents, multiple: true }
-    );
-    if (!agents) return null;
-    debateRounds = await askLine("Rondas de debate [1]:");
-    if (debateRounds === undefined) return null;
-    debateRounds ||= "1";
-    const defaultSec = workspaceDir ? "300" : "90";
-    timeoutSec = await askLine(`Timeout por agente en segundos [${defaultSec}]:`);
-    if (timeoutSec === undefined) return null;
+    return runOpenCaseWizard({
+      config,
+      store,
+      launch: (form) => launchCase({
+        ...form,
+        workspaceDir: form.workspaceDir ? path.resolve(form.cwd, form.workspaceDir) : "",
+        images: parseImagePaths(form.imagesInput).map((file) => path.resolve(form.cwd, file)),
+        debateRounds: form.debateRounds || "1",
+      }, { config, engine, store }),
+    });
   }
 
+  const [topic, context = "", agentsCsv, debateRounds = "1", workspaceDir = "", timeoutSec = ""] = args;
   if (!topic) {
     throw new Error('Debes indicar un tema. Ej: pnpm start abrir "¿SQLite o Postgres?"');
   }
+  return launchCase({
+    topic, context, workspaceDir, images: [], agents: parseAgentNames(agentsCsv), debateRounds, timeoutSec,
+  }, { config, engine, store });
+}
 
+async function launchCase({ topic, context, workspaceDir, images, agents, debateRounds, timeoutSec }, { config, engine, store }) {
   const parsedTimeoutMs = timeoutSec
     ? (/^\d+$/.test(timeoutSec) ? Number(timeoutSec) * 1000 : NaN)
     : undefined;
@@ -364,8 +370,67 @@ async function handleView({ args, config, engine, isInteractive }) {
   }
   session.rounds.forEach((round) => printRound(round, config.agents));
   printHighlights(session);
+  for (const verdict of session.verdicts ?? []) printVerdict(verdict);
   console.log();
   return session;
+}
+
+async function handleVerdict({ args, config, engine, isInteractive }) {
+  let [sessionId, summary] = args;
+  if (!sessionId && isInteractive) {
+    sessionId = await pickSession(engine, "Elige el caso para dictar sentencia");
+    if (!sessionId) return;
+  }
+  if (!sessionId || (summary === undefined && !isInteractive)) {
+    throw new Error('Uso: pnpm start sentencia [sessionId] ["<decisión>"]');
+  }
+
+  const session = await engine.inspectCase(sessionId);
+  let verdict = { round: session.rounds.at(-1)?.number, summary };
+  if (summary === undefined) {
+    const judge = Symbol("juez");
+    const options = session.agents
+      .filter((name) => Object.hasOwn(config.agents, name))
+      .map((name) => ({ value: name, label: name, color: agentColor(config.agents, name) }));
+    const author = await select("¿Quién redacta la sentencia?", [
+      { value: judge, label: "La redacto yo" },
+      ...options,
+    ]);
+    if (author === undefined) return;
+
+    if (author === judge) {
+      const decision = await askLine("Decisión (Enter para volver):");
+      if (!decision) return;
+      const reasoning = await askLine("Fundamento (opcional):");
+      if (reasoning === undefined) return;
+      const dissents = await askLine("Disidencias pendientes (opcional):");
+      if (dissents === undefined) return;
+      verdict = { round: verdict.round, summary: decision, reasoning, dissents };
+    } else {
+      console.log(`\nPidiendo una propuesta a ${author}…`);
+      verdict = await withAbortOnSigint((signal) =>
+        engine.proposeVerdict({ sessionId, agent: author, signal })
+      );
+    }
+
+    printVerdict(verdict, true);
+    const action = await select("¿Guardar esta sentencia en el acta?", [
+      { value: "save", label: "Confirmar sentencia" },
+      { value: "back", label: "Volver al caso" },
+    ]);
+    if (action !== "save") return;
+  }
+  const saved = await engine.recordVerdict({ sessionId, ...verdict });
+  printVerdict(saved.verdicts.at(-1));
+}
+
+function printVerdict(verdict, preview = false) {
+  const title = preview ? "Propuesta de sentencia" : "Sentencia del juez";
+  console.log(`\n${divider(`${title} · ronda ${verdict.round}`, 92)}`);
+  const lines = formatVerdict(verdict);
+  for (const line of renderRichLines((preview ? lines.slice(1) : lines).join("\n\n"))) {
+    console.log(`  ${line}`);
+  }
 }
 
 async function handleHighlight({ args, config, engine, isInteractive }) {
@@ -497,11 +562,11 @@ function printRound(round, agents) {
         }
       };
 
-      printSection("RESUMEN", `1;${TRIBUNAL_GOLD}`, entry.summary ?? entry.resumen ?? "");
+      printSection("RESUMEN", `1;${TRIBUNAL_GOLD}`, entry.summary ?? "");
       console.log(`  ${bar}`);
-      printSection("DISIDENCIAS", "1;93", entry.dissents ?? entry.disidencias ?? "");
+      printSection("DISIDENCIAS", "1;93", entry.dissents ?? "");
       console.log(`  ${bar}`);
-      printSection("ARGUMENTOS", "1;96", entry.reasoning ?? entry.razonamiento ?? "");
+      printSection("ARGUMENTOS", "1;96", entry.reasoning ?? "");
     }
     console.log(`  ${colorize("╰" + "─".repeat(Math.min(48, contentWidth)), color)}`);
   }
@@ -523,6 +588,7 @@ ${colorize("Comandos directos:", "1;93")}
   pnpm start debatir [id]  ${colorize("(lanza una ronda de réplica entre agentes)", 90)}
   pnpm start destacar [id] [ronda] [agente] "[fragmento]" "[nota]"  ${colorize("(fija un fragmento para las próximas rondas)", 90)}
   pnpm start quitar-destacado <id> <idDestacado>
+  pnpm start sentencia [id] ["<decisión>"]         (dicta o confirma una sentencia)
   pnpm start agentes       ${colorize("(lista perfiles con sus colores, modelos y timeout)", 90)}
   pnpm start configurar    ${colorize("(añadir perfil, cambiar modelo, clonar, predeterminados, eliminar o timeout)", 90)}
 `);

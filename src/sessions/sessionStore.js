@@ -1,9 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { formatHighlight } from "./contextBuilder.js";
+import { isDeepStrictEqual } from "node:util";
+import { formatHighlight, formatVerdict } from "./contextBuilder.js";
 
 const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
+// shortcut: Un borrador de CLI por carpeta de sesiones, usa IDs si se necesitan varios a la vez.
+const OPEN_DRAFT_FILE = ".borrador-cli.json";
+const LEGACY_ENTRY_FIELDS = { resumen: "summary", disidencias: "dissents", razonamiento: "reasoning" };
 const ATTACHMENT_NAME_PATTERN = /^[a-zA-Z0-9_-]+\.(png|jpe?g|webp|gif)$/i;
 const MIME_TO_EXT = {
   "image/png": "png",
@@ -115,14 +119,50 @@ export class SessionStore {
   }
 
   async load(sessionId) {
-    const raw = await readFile(this.getJsonPath(sessionId), "utf-8");
-    return JSON.parse(raw);
+    const session = JSON.parse(await readFile(this.getJsonPath(sessionId), "utf-8"));
+    // Las actas de antes de la API en inglés usaban nombres en español.
+    for (const entry of (session.rounds ?? []).flatMap((round) => round.entries)) {
+      for (const [old, current] of Object.entries(LEGACY_ENTRY_FIELDS)) {
+        if (!(old in entry)) continue;
+        entry[current] ??= entry[old];
+        delete entry[old];
+      }
+    }
+    return session;
+  }
+
+  async loadOpenDraft() {
+    try {
+      return JSON.parse(await readFile(path.join(this.sessionsDir, OPEN_DRAFT_FILE), "utf8"));
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    }
+  }
+
+  async updateOpenDraft(previous, next) {
+    const draftPath = path.join(this.sessionsDir, OPEN_DRAFT_FILE);
+    const lockPath = `${draftPath}.lock`;
+    await this.ensureDir();
+    await acquireLock(lockPath);
+    try {
+      if (!isDeepStrictEqual(await this.loadOpenDraft(), previous)) {
+        throw new Error("El borrador guardado cambió en otra terminal. Vuelve a abrirlo para usar la versión más reciente.");
+      }
+      if (next) {
+        await writeAtomic(draftPath, JSON.stringify(next, null, 2), 0o600);
+      } else {
+        await rm(draftPath, { force: true });
+      }
+    } finally {
+      await rm(lockPath, { force: true });
+    }
   }
 
   async list() {
     await this.ensureDir();
     const files = await readdir(this.sessionsDir);
-    const jsonFiles = files.filter((f) => f.endsWith(".json")).sort().reverse();
+    const jsonFiles = files.filter((f) => f !== OPEN_DRAFT_FILE && f.endsWith(".json"));
 
     const summaries = [];
     for (const file of jsonFiles) {
@@ -142,7 +182,7 @@ export class SessionStore {
         // Ignora archivos dañados o a medio escribir para no romper el listado completo.
       }
     }
-    return summaries;
+    return summaries.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   }
 }
 
@@ -173,10 +213,10 @@ async function acquireLock(lockPath) {
   }
 }
 
-async function writeAtomic(targetPath, content) {
+async function writeAtomic(targetPath, content, mode) {
   const tempPath = `${targetPath}.${randomUUID()}.tmp`;
   try {
-    await writeFile(tempPath, content, { encoding: "utf-8", flag: "wx" });
+    await writeFile(tempPath, content, { encoding: "utf-8", flag: "wx", mode });
     await rename(tempPath, targetPath);
   } finally {
     await rm(tempPath, { force: true });
@@ -221,12 +261,16 @@ export function renderMarkdownTranscript(session) {
       if (entry.error) {
         lines.push(`- **Error:** ${entry.error}`);
       } else {
-        lines.push(`- **Resumen:** ${entry.summary ?? entry.resumen ?? ""}`);
-        lines.push(`- **Disidencias:** ${entry.dissents ?? entry.disidencias ?? ""}`);
-        lines.push(`- **Razonamiento completo:** ${entry.reasoning ?? entry.razonamiento ?? ""}`);
+        lines.push(`- **Resumen:** ${entry.summary ?? ""}`);
+        lines.push(`- **Disidencias:** ${entry.dissents ?? ""}`);
+        lines.push(`- **Razonamiento completo:** ${entry.reasoning ?? ""}`);
       }
       lines.push("");
     }
+  }
+
+  for (const verdict of session.verdicts ?? []) {
+    lines.push(`## Sentencia del juez · ronda ${verdict.round}`, "", formatVerdict(verdict).join("\n\n"), "");
   }
 
   return lines.join("\n");

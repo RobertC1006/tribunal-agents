@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline";
 import { loadRuntime } from "../config/runtime.js";
-import { formatHighlight } from "../sessions/contextBuilder.js";
+import { renderMarkdownTranscript } from "../sessions/sessionStore.js";
 
 const TOOLS = [
   {
@@ -153,44 +153,7 @@ const TOOLS = [
 ];
 
 function formatSessionForMcp(session, store) {
-  const lines = [
-    `⚖️ **TRIBUNAL DE AGENTES · ${session.id}** (\`${session.status}\`)`,
-    `> **Tema:** ${session.topic}`,
-  ];
-  if (session.context) lines.push(`> **Contexto:** ${session.context}`);
-  if (session.workspaceDir) lines.push(`> **Proyecto investigado:** \`${session.workspaceDir}\``);
-  lines.push(`> **Magistrados:** ${session.agents.join(", ")}`);
-  lines.push("");
-
-  for (const round of session.rounds) {
-    lines.push(`### ══ Ronda ${round.number} · ${round.type.toUpperCase()} ══`);
-    if (round.userObjection) {
-      lines.push(`> **Objeción del juez:** ${round.userObjection}`);
-    }
-    lines.push("");
-    for (const entry of round.entries) {
-      const role = entry.role ? ` _(${entry.role})_` : "";
-      lines.push(`#### ▸ \`${entry.agent}\`${role}`);
-      if (entry.error) {
-        lines.push(`- **Error:** ${entry.error}`);
-      } else {
-        lines.push(`- **Resumen:** ${entry.summary ?? entry.resumen ?? ""}`);
-        lines.push(`- **Disidencias:** ${entry.dissents ?? entry.disidencias ?? ""}`);
-        lines.push(`- **Argumentos:** ${entry.reasoning ?? entry.razonamiento ?? ""}`);
-      }
-      lines.push("");
-    }
-  }
-
-  if (session.highlights?.length) {
-    lines.push(`### 📌 Destacados por el juez`);
-    for (const h of session.highlights) lines.push(`- ${formatHighlight(h)}`);
-    lines.push("");
-  }
-
-  lines.push(`---`);
-  lines.push(`**Acta guardada:** \`${store.getMarkdownPath(session.id)}\``);
-  return lines.join("\n");
+  return `${renderMarkdownTranscript(session)}\n---\n**Acta guardada:** \`${store.getMarkdownPath(session.id)}\``;
 }
 
 async function handleToolCall(name, args = {}, signal) {

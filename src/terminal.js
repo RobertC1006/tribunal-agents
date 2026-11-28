@@ -244,28 +244,56 @@ export function createRoundProgress(agentsConfig, output = process.stdout) {
   return { start, done, stop };
 }
 
-export function askLine(label, input = process.stdin, output = process.stdout) {
+export function askLine(label, input = process.stdin, output = process.stdout, {
+  initial = "", interruptible = false,
+} = {}) {
   return new Promise((resolve) => {
-    const reader = createInterface({ input, output });
-    reader.once("close", () => resolve(undefined));
-    reader.once("SIGINT", () => reader.close());
+    const reader = createInterface({ input, output, ...(interruptible ? { terminal: true } : {}) });
+    const interrupt = (action) => {
+      if (interruptible) {
+        resolve({ action, value: reader.line.trim() });
+        output.write("\n");
+      }
+      reader.close();
+    };
+    const keypress = (_text, key) => {
+      if (key?.name === "escape") interrupt("back");
+    };
+    if (interruptible) {
+      output.write("Esc Volver · Ctrl+C Opciones\n");
+      input.on("keypress", keypress);
+    }
+    reader.once("close", () => {
+      input.off("keypress", keypress);
+      resolve(interruptible && !input.readableEnded
+        ? { action: "cancel", value: reader.line.trim() }
+        : undefined);
+    });
+    reader.once("SIGINT", () => interrupt("cancel"));
     reader.question(`${colorize("›", 96, output)} ${colorize(label, 1, output)} `, (answer) => {
       resolve(answer.trim());
       reader.close();
     });
+    if (initial) reader.write(initial);
   });
 }
 
-export async function askWorkspace({ cwd = process.cwd(), input = process.stdin, output = process.stdout } = {}) {
-  const io = { input, output };
+export async function askWorkspace({
+  cwd = process.cwd(), input = process.stdin, output = process.stdout, initial = "", interruptible = false,
+} = {}) {
+  const io = { input, output, interruptible };
   const choice = await select("Carpeta del proyecto", [
+    ...(initial ? [{ value: "keep", label: "Conservar ruta actual", detail: initial }] : []),
     { value: "omit", label: "Continuar sin carpeta" },
     { value: "browse", label: "Explorar carpetas" },
     { value: "paste", label: "Pegar o escribir la ruta" },
   ], io);
+  if (choice === "keep") return initial;
   if (choice === "omit") return "";
-  if (choice === "paste") return askLine("Ruta del código a inspeccionar (Enter para omitir):", input, output);
-  if (!choice) return undefined;
+  if (choice === "paste") {
+    return askLine("Ruta del código a inspeccionar (Enter para omitir):", input, output, { initial, interruptible });
+  }
+  if (choice !== "browse") return choice;
 
   let current = cwd;
   const display = (name) => name.replace(/[\u0000-\u001f\u007f-\u009f]/g, "�");
@@ -284,13 +312,13 @@ export async function askWorkspace({ cwd = process.cwd(), input = process.stdin,
       ...(parent === current ? [] : [{ value: parent, label: "Subir a la carpeta superior" }]),
       ...directories.map((name) => ({ value: path.join(current, name), label: display(name) })),
     ], io);
-    if (next === undefined || next === current) return next;
+    if (typeof next !== "string" || next === current) return next;
     current = next;
   }
 }
 
 export function select(title, options, {
-  selected = [], multiple = false, input = process.stdin, output = process.stdout,
+  selected = [], multiple = false, input = process.stdin, output = process.stdout, interruptible = false,
 } = {}) {
   if (!options.length) return Promise.resolve(undefined);
   return new Promise((resolve) => {
@@ -344,7 +372,8 @@ export function select(title, options, {
       const keys = multiple
         ? `↑↓ Mover · Espacio Marcar · Enter Aceptar${pageKeys} · Esc Volver`
         : `↑↓ Mover · Enter Elegir${pageKeys} · Esc Volver`;
-      output.write(`${colorize(keys.slice(0, width), 90, output)}\n`);
+      const help = interruptible ? `${keys} · Ctrl+C Opciones` : keys;
+      output.write(`${colorize(help.slice(0, width), 90, output)}\n`);
       drawn = true;
     }
 
@@ -361,10 +390,15 @@ export function select(title, options, {
       finish(undefined);
     }
 
+    function interrupt(action) {
+      const value = multiple ? options.filter((option) => marked.has(option.value)).map((option) => option.value) : undefined;
+      finish(interruptible ? { action, value } : undefined);
+    }
+
     function keypress(_text, key) {
       switch (key?.name) {
-        case "escape": return cancel();
-        case "c": if (key.ctrl) return cancel(); break;
+        case "escape": return interrupt("back");
+        case "c": if (key.ctrl) return interrupt("cancel"); break;
         case "up": cursor = (cursor - 1 + options.length) % options.length; break;
         case "down": cursor = (cursor + 1) % options.length; break;
         case "pageup": cursor = Math.max(0, cursor - pageSize); break;

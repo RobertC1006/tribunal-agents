@@ -137,7 +137,7 @@ test("servidor MCP responde initialize, tools/list y ejecuta abrir_caso, listar_
     });
     assert.equal(openRes.result.isError, undefined);
     const openText = openRes.result.content[0].text;
-    assert.match(openText, /TRIBUNAL DE AGENTES/i);
+    assert.match(openText, /Acta del Tribunal/);
     const idMatch = openText.match(/caso-\d{8}-[a-f0-9]{6}/);
     assert.ok(idMatch, "Debe devolver el sessionId en la respuesta");
 
@@ -159,7 +159,7 @@ test("servidor MCP responde initialize, tools/list y ejecuta abrir_caso, listar_
       arguments: { sessionId: idMatch[0], round: 1, agent: "sim1", text: "fragmento clave", note: "ojo" },
     });
     assert.equal(hlRes.result.isError, undefined);
-    assert.match(hlRes.result.content[0].text, /Destacados[\s\S]*d1[\s\S]*fragmento clave/);
+    assert.match(hlRes.result.content[0].text, /Fragmentos destacados[\s\S]*d1[\s\S]*fragmento clave/);
 
     const unRes = await rpc(7, "tools/call", {
       name: "quitar_destacado",

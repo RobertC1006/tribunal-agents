@@ -1247,9 +1247,9 @@
               `);
               continue;
             }
-            const summary = entry.summary ?? entry.resumen ?? "";
-            const dissents = entry.dissents ?? entry.disidencias ?? "";
-            const reasoning = entry.reasoning ?? entry.razonamiento ?? "";
+            const summary = entry.summary ?? "";
+            const dissents = entry.dissents ?? "";
+            const reasoning = entry.reasoning ?? "";
             blocks.push(`
               <article class="agent-card" data-round="${round.number}" data-agent="${escapeHtml(entry.agent)}">
                 <div class="agent-head">
@@ -1294,6 +1294,19 @@
               : `<div class="hl-meta">Selecciona texto en la respuesta de un agente para destacarlo. Los agentes lo recibirán en la próxima ronda.</div>`}
           </section>
         `);
+
+        for (const verdict of session.verdicts ?? []) {
+          const author = verdict.agent ? `Propuesta por ${verdict.agent}, confirmada por el juez.` : "Redactada por el juez.";
+          blocks.push(`
+            <section class="highlights-panel">
+              <h3>Sentencia del juez · ronda ${escapeHtml(String(verdict.round))}</h3>
+              <div class="hl-meta">${escapeHtml(author)}</div>
+              <div class="rich">${renderMarkdown(verdict.summary)}</div>
+              ${verdict.reasoning ? `<div class="section-tag">Fundamento</div><div class="rich">${renderMarkdown(verdict.reasoning)}</div>` : ""}
+              ${verdict.dissents ? `<div class="section-tag">Disidencias</div><div class="rich">${renderMarkdown(verdict.dissents)}</div>` : ""}
+            </section>
+          `);
+        }
 
         els.centerCol.innerHTML = `<div class="thread">${blocks.join("")}</div>`;
         for (const h of highlights) markHighlight(h);

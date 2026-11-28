@@ -20,7 +20,8 @@ export function printAgents({ agents, defaultAgents }, print = console.log) {
 }
 
 export async function editConfig({
-  configPath = LOCAL_CONFIG_PATH,
+  // Igual que loadConfig: si TRIBUNAL_CONFIG elige el archivo, se edita ese.
+  configPath = process.env.TRIBUNAL_CONFIG ? path.resolve(process.env.TRIBUNAL_CONFIG) : LOCAL_CONFIG_PATH,
   fallbackPath = DEFAULT_CONFIG_PATH,
   input = process.stdin,
   output = process.stdout,
