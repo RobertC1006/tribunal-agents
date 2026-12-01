@@ -1,9 +1,10 @@
 import { appendPromptArg, assertReadOnlyExtraArgs, BaseAgent, parseAgentOutput, runProcess } from "./baseAgent.js";
+import { createJsonStreamCollector } from "./streamEvents.js";
 
 const CODEX_EFFORTS = new Set(["low", "medium", "high", "xhigh"]);
 
 export class CodexAgent extends BaseAgent {
-  buildArgs(prompt, images = [], { readOnly = false } = {}) {
+  buildArgs(prompt, images = [], { readOnly = false, liveThinking = false } = {}) {
     const args = ["exec"];
     if (this.config.model) {
       args.push("-m", this.config.model);
@@ -29,6 +30,9 @@ export class CodexAgent extends BaseAgent {
     if (readOnly && !hasSkipGitCheck) {
       args.push("--skip-git-repo-check");
     }
+    if (liveThinking && !extraArgs.includes("--json")) {
+      args.push("--json");
+    }
     if (extraArgs.length) {
       args.push(...extraArgs);
     }
@@ -38,15 +42,17 @@ export class CodexAgent extends BaseAgent {
     return appendPromptArg(args, prompt);
   }
 
-  async ask({ prompt, cwd, timeoutMs, images = [], readOnly = false, signal }) {
+  async ask({ prompt, cwd, timeoutMs, images = [], readOnly = false, signal, liveThinking = false, onEvent }) {
     const command = this.config.command || "codex";
+    const collector = liveThinking ? createJsonStreamCollector("codex", onEvent) : null;
     const stdout = await runProcess({
       command,
-      args: this.buildArgs(prompt, images, { readOnly }),
+      args: this.buildArgs(prompt, images, { readOnly, liveThinking }),
       timeoutMs: timeoutMs || this.config.timeoutMs || 90000,
       cwd,
       signal,
+      ...(collector ? { onStdoutLine: (line) => collector.onLine(line) } : {}),
     });
-    return parseAgentOutput(stdout);
+    return parseAgentOutput(collector ? collector.getFinalText(stdout) : stdout);
   }
 }

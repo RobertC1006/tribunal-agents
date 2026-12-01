@@ -12,6 +12,50 @@ export const MIN_TIMEOUT_MS = 1000;
 export const MAX_TIMEOUT_MS = 3600000;
 export const MAX_HIGHLIGHT_CHARS = 2000;
 export const MAX_HIGHLIGHTS = 10;
+export const MAX_TRACE_CHARS_PER_AGENT = 50000;
+
+function createAgentTraceBuffer(maxChars = MAX_TRACE_CHARS_PER_AGENT) {
+  const steps = [];
+  let totalChars = 0;
+  let truncated = false;
+
+  return {
+    push(event, timestamp) {
+      if (!event || (event.kind !== "thinking" && event.kind !== "tool")) return;
+      if (typeof event.text !== "string" || !event.text) return;
+      const remaining = maxChars - totalChars;
+      if (remaining <= 0) {
+        truncated = true;
+        return;
+      }
+      const chunk = event.text.length > remaining ? event.text.slice(0, remaining) : event.text;
+      if (event.text.length > remaining) truncated = true;
+      totalChars += chunk.length;
+
+      const last = steps.at(-1);
+      if (event.kind === "thinking" && event.incremental && last?.kind === "thinking" && last._incremental) {
+        last.text += chunk;
+        return;
+      }
+      steps.push({
+        kind: event.kind,
+        text: chunk,
+        timestamp,
+        _incremental: Boolean(event.incremental),
+      });
+    },
+    toTrace() {
+      const cleanSteps = steps
+        .map(({ kind, text, timestamp }) => ({ kind, text: text.trim(), timestamp }))
+        .filter((step) => step.text.length > 0);
+      if (cleanSteps.length === 0) return null;
+      return {
+        steps: cleanSteps,
+        ...(truncated ? { truncated: true } : {}),
+      };
+    },
+  };
+}
 
 export const MAX_INPUT_CHARS = 20000;
 
@@ -104,7 +148,8 @@ export class TribunalEngine {
 
   async openCase({
     topic, context = "", workspaceDir = "", images = [], agents, includeDebateRound = true,
-    debateRounds = includeDebateRound ? 1 : 0, timeoutMs, signal, onRound, onAgentStart, onAgentDone,
+    debateRounds = includeDebateRound ? 1 : 0, timeoutMs, liveThinking, signal,
+    onRound, onAgentStart, onAgentDone, onAgentEvent,
   }) {
     if (!Number.isSafeInteger(debateRounds) || debateRounds < 0 || debateRounds > MAX_DEBATE_ROUNDS) {
       throw badRequest(`El número de rondas de debate debe ser un entero no negativo (entre 0 y ${MAX_DEBATE_ROUNDS}).`);
@@ -144,8 +189,16 @@ export class TribunalEngine {
       rounds: [],
     };
 
-    const roundOptions = { targetAgents: selectedAgents, images: resolvedImages, signal, onRound, onAgentStart, onAgentDone };
-
+    const roundOptions = {
+      targetAgents: selectedAgents,
+      images: resolvedImages,
+      liveThinking,
+      signal,
+      onRound,
+      onAgentStart,
+      onAgentDone,
+      onAgentEvent,
+    };
     let current = session;
     try {
       current = await this.runRound(current, { ...roundOptions, roundType: "apertura" });
@@ -163,7 +216,10 @@ export class TribunalEngine {
     }
   }
 
-  async challengeCase({ sessionId, objection, images = [], targetAgents, timeoutMs, signal, onRound, onAgentStart, onAgentDone }) {
+  async challengeCase({
+    sessionId, objection, images = [], targetAgents, timeoutMs, liveThinking, signal,
+    onRound, onAgentStart, onAgentDone, onAgentEvent,
+  }) {
     assertInputSize(objection, "La objeción");
     const validatedTimeout = validateTimeoutMs(timeoutMs);
     const resolvedImages = await resolveImagePaths(images);
@@ -172,22 +228,29 @@ export class TribunalEngine {
       userObjection: objection,
       images: resolvedImages,
       timeoutMs: validatedTimeout,
+      liveThinking,
       signal,
       onRound,
       onAgentStart,
       onAgentDone,
+      onAgentEvent,
     });
   }
 
-  async debateCase({ sessionId, targetAgents, timeoutMs, signal, onRound, onAgentStart, onAgentDone }) {
+  async debateCase({
+    sessionId, targetAgents, timeoutMs, liveThinking, signal,
+    onRound, onAgentStart, onAgentDone, onAgentEvent,
+  }) {
     const validatedTimeout = validateTimeoutMs(timeoutMs);
     return this.resumeCase(sessionId, targetAgents, {
       roundType: "debate",
       timeoutMs: validatedTimeout,
+      liveThinking,
       signal,
       onRound,
       onAgentStart,
       onAgentDone,
+      onAgentEvent,
     });
   }
 
@@ -294,19 +357,37 @@ export class TribunalEngine {
     return this.store.load(sessionId);
   }
 
+  async inspectTrace(sessionId) {
+    return this.store.loadTrace(sessionId);
+  }
+
   async listCases() {
     return this.store.list();
   }
 
   async runRound(
     session,
-    { roundType, targetAgents, userObjection = "", images = [], timeoutMs: roundTimeoutMs, signal, onRound, onAgentStart, onAgentDone },
+    {
+      roundType,
+      targetAgents,
+      userObjection = "",
+      images = [],
+      timeoutMs: roundTimeoutMs,
+      liveThinking,
+      signal,
+      onRound,
+      onAgentStart,
+      onAgentDone,
+      onAgentEvent,
+    },
   ) {
     const agents = targetAgents.map((name) =>
       createAgent(name, this.config.agents[name])
     );
     const roundNumber = session.rounds.length + 1;
     const roundImages = [...new Set([...(session.images || []), ...(images || [])])];
+    const streamThinking = liveThinking ?? Boolean(this.config.liveThinking);
+    const traceBuffers = new Map();
 
     const entries = await Promise.all(
       agents.map(async (agent) => {
@@ -319,7 +400,25 @@ export class TribunalEngine {
         });
 
         const startedAt = Date.now();
+        const traceBuffer = streamThinking ? createAgentTraceBuffer() : null;
+        if (traceBuffer) traceBuffers.set(agent.name, traceBuffer);
         onAgentStart?.({ agent: agent.name, roundNumber, roundType });
+
+        const handleEvent = streamThinking
+          ? (event) => {
+              const timestamp = new Date().toISOString();
+              traceBuffer.push(event, timestamp);
+              onAgentEvent?.({
+                agent: agent.name,
+                roundNumber,
+                roundType,
+                kind: event.kind,
+                text: event.text,
+                ...(event.incremental ? { incremental: true } : {}),
+                timestamp,
+              });
+            }
+          : undefined;
 
         try {
           const timeoutMs = resolveAgentTimeoutMs(agent.config, {
@@ -336,6 +435,8 @@ export class TribunalEngine {
             images: roundImages,
 
             readOnly: true,
+            liveThinking: streamThinking,
+            onEvent: handleEvent,
             signal,
           });
           const durationMs = Date.now() - startedAt;
@@ -397,6 +498,22 @@ export class TribunalEngine {
     } else {
       saved = await this.store.update(session.id, commit);
     }
+
+    if (streamThinking) {
+      const agentsTrace = {};
+      for (const [agentName, buffer] of traceBuffers) {
+        const trace = buffer.toTrace();
+        if (trace) agentsTrace[agentName] = trace;
+      }
+      if (Object.keys(agentsTrace).length > 0) {
+        await this.store.saveRoundTrace(saved.id, {
+          number: round.number,
+          type: roundType,
+          agents: agentsTrace,
+        });
+      }
+    }
+
     onRound?.(round);
     return saved;
   }

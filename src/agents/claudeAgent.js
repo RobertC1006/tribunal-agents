@@ -1,4 +1,5 @@
 import { appendPromptArg, assertReadOnlyExtraArgs, BaseAgent, parseAgentOutput, runProcess } from "./baseAgent.js";
+import { createJsonStreamCollector } from "./streamEvents.js";
 
 const CLAUDE_EFFORT_MAP = {
   low: "low",
@@ -8,7 +9,7 @@ const CLAUDE_EFFORT_MAP = {
 };
 
 export class ClaudeAgent extends BaseAgent {
-  buildArgs(prompt, { readOnly = false } = {}) {
+  buildArgs(prompt, { readOnly = false, liveThinking = false } = {}) {
     const args = ["-p"];
     if (this.config.model) {
       args.push("--model", this.config.model);
@@ -30,21 +31,33 @@ export class ClaudeAgent extends BaseAgent {
     if (readOnly && !hasPermissionMode) {
       args.push("--permission-mode", "plan");
     }
+    const hasOutputFormat = extraArgs.some((arg) => arg === "--output-format" || arg.startsWith("--output-format="));
+    if (liveThinking && !hasOutputFormat) {
+      args.push("--output-format", "stream-json");
+      if (!extraArgs.includes("--verbose")) {
+        args.push("--verbose");
+      }
+      if (!extraArgs.includes("--include-partial-messages")) {
+        args.push("--include-partial-messages");
+      }
+    }
     if (extraArgs.length) {
       args.push(...extraArgs);
     }
     return appendPromptArg(args, prompt);
   }
 
-  async ask({ prompt, cwd, timeoutMs, readOnly = false, signal }) {
+  async ask({ prompt, cwd, timeoutMs, readOnly = false, signal, liveThinking = false, onEvent }) {
     const command = this.config.command || "claude";
+    const collector = liveThinking ? createJsonStreamCollector("claude", onEvent) : null;
     const stdout = await runProcess({
       command,
-      args: this.buildArgs(prompt, { readOnly }),
+      args: this.buildArgs(prompt, { readOnly, liveThinking }),
       timeoutMs: timeoutMs || this.config.timeoutMs || 90000,
       cwd,
       signal,
+      ...(collector ? { onStdoutLine: (line) => collector.onLine(line) } : {}),
     });
-    return parseAgentOutput(stdout);
+    return parseAgentOutput(collector ? collector.getFinalText(stdout) : stdout);
   }
 }

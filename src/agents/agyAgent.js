@@ -1,7 +1,8 @@
 import { assertReadOnlyExtraArgs, BaseAgent, parseAgentOutput, runProcess } from "./baseAgent.js";
+import { createJsonStreamCollector } from "./streamEvents.js";
 
 export class AgyAgent extends BaseAgent {
-  buildArgs(prompt, { readOnly = false } = {}) {
+  buildArgs(prompt, { readOnly = false, liveThinking = false } = {}) {
     const args = [];
     if (this.config.model) {
       args.push("--model", this.config.model);
@@ -18,6 +19,10 @@ export class AgyAgent extends BaseAgent {
     if (readOnly && !hasMode) {
       args.push("--mode", "plan");
     }
+    const hasOutputFormat = extraArgs.some((arg) => arg === "--output-format" || arg.startsWith("--output-format="));
+    if (liveThinking && !hasOutputFormat) {
+      args.push("--output-format", "stream-json");
+    }
     args.push(...extraArgs);
     if (typeof prompt === "string" && prompt.startsWith("-")) {
       args.push(`-p=${prompt}`);
@@ -27,12 +32,13 @@ export class AgyAgent extends BaseAgent {
     return args;
   }
 
-  async ask({ prompt, cwd, timeoutMs, readOnly = false, signal }) {
+  async ask({ prompt, cwd, timeoutMs, readOnly = false, signal, liveThinking = false, onEvent }) {
     const command = this.config.command || "agy";
     const request = readOnly
       ? `${prompt}\n\nUsa las herramientas integradas de búsqueda y lectura de archivos. No ejecutes comandos de terminal ni corras pruebas. Si no puedes verificar algo, indícalo y responde con la información disponible.`
       : prompt;
-    const args = this.buildArgs(request, { readOnly });
+    const args = this.buildArgs(request, { readOnly, liveThinking });
+    const collector = liveThinking ? createJsonStreamCollector("agy", onEvent) : null;
     try {
       const stdout = await runProcess({
         command,
@@ -40,8 +46,9 @@ export class AgyAgent extends BaseAgent {
         timeoutMs: timeoutMs || this.config.timeoutMs || 90000,
         cwd,
         signal,
+        ...(collector ? { onStdoutLine: (line) => collector.onLine(line) } : {}),
       });
-      return parseAgentOutput(stdout);
+      return parseAgentOutput(collector ? collector.getFinalText(stdout) : stdout);
     } catch (error) {
       if (/"command" permission that headless mode cannot prompt for/i.test(error.message)) {
         throw new Error(
