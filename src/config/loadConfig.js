@@ -73,6 +73,7 @@ export async function loadConfig(configPath, options = {}) {
     configPath: resolvedPath,
     dataDir,
     sessionsDir,
+    liveThinking: Boolean(config.liveThinking),
     defaultAgents: Array.isArray(config.defaultAgents)
       ? config.defaultAgents
       : Object.keys(config.agents),

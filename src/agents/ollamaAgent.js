@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { BaseAgent, parseAgentOutput } from "./baseAgent.js";
 
 export class OllamaAgent extends BaseAgent {
-  async ask({ prompt, timeoutMs: overrideTimeoutMs, images = [], signal }) {
+  async ask({ prompt, timeoutMs: overrideTimeoutMs, images = [], signal, liveThinking = false, onEvent }) {
     const baseUrl = (this.config.baseUrl || "http://localhost:11434").replace(/\/$/, "");
     const model = this.config.model;
     const timeoutMs = overrideTimeoutMs || this.config.timeoutMs || 120000;
@@ -38,7 +38,7 @@ export class OllamaAgent extends BaseAgent {
           body: JSON.stringify({
             model,
             prompt,
-            stream: false,
+            stream: Boolean(liveThinking),
             ...(encodedImages ? { images: encodedImages } : {}),
           }),
           signal: combinedSignal,
@@ -47,16 +47,63 @@ export class OllamaAgent extends BaseAgent {
         throw describeAbort(error) || new Error(`No se pudo conectar con Ollama en ${baseUrl} (${error.message}).`);
       }
 
-      let body;
-      try {
-        body = await response.text();
-      } catch (error) {
-        throw describeAbort(error) || error;
-      }
       if (!response.ok) {
+        let body = "";
+        try {
+          body = await response.text();
+        } catch (error) {
+          throw describeAbort(error) || error;
+        }
         throw new Error(`Ollama respondió HTTP ${response.status}: ${body}`);
       }
-      const text = JSON.parse(body).response || "";
+
+      let text = "";
+      if (liveThinking && response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+        const handleLine = (line) => {
+          const trimmed = line.trim();
+          if (!trimmed) return;
+          let obj;
+          try {
+            obj = JSON.parse(trimmed);
+          } catch {
+            return;
+          }
+          if (typeof obj.thinking === "string" && obj.thinking.length > 0) {
+            onEvent?.({ kind: "thinking", text: obj.thinking, incremental: true });
+          }
+          if (typeof obj.response === "string" && obj.response.length > 0) {
+            text += obj.response;
+            onEvent?.({ kind: "delta", text: obj.response, incremental: true });
+          }
+        };
+
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop();
+            for (const line of lines) handleLine(line);
+          }
+          buffer += decoder.decode();
+          if (buffer) handleLine(buffer);
+        } catch (error) {
+          throw describeAbort(error) || error;
+        }
+      } else {
+        let body;
+        try {
+          body = await response.text();
+        } catch (error) {
+          throw describeAbort(error) || error;
+        }
+        text = JSON.parse(body).response || "";
+      }
+
       if (!text.trim()) {
         throw new Error(`Ollama (${model}) terminó sin respuesta.`);
       }

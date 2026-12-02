@@ -1,13 +1,38 @@
 import { BaseAgent, parseAgentOutput } from "./baseAgent.js";
 
 export class MockAgent extends BaseAgent {
-  async ask({ prompt, roundType, topic }) {
+  async ask({ prompt, roundType, topic, liveThinking = false, onEvent }) {
     if (roundType === "sentencia") {
       return parseAgentOutput(`RESUMEN: Como cierre simulado de "${topic}", empezaría con un cambio acotado y verificable.
 DISIDENCIAS: Sigue abierta la cuestión de qué garantías hacen falta antes de ampliar el cambio.
 RAZONAMIENTO: Una primera prueba del flujo permitiría comparar lo observado con las objeciones de los magistrados.`);
     }
     const stance = this.config.stance || "pragmatico";
+
+    if (liveThinking && onEvent) {
+      const thinkingSteps = {
+        cauteloso: [
+          `Evaluando riesgos y límites de "${topic}" en la ronda de ${roundType || "apertura"}.`,
+          "Verificando contratos mínimos y criterios de seguridad antes de proponer cambios.",
+        ],
+        pragmatico: [
+          `Buscando el camino más directo y verificable para "${topic}" (${roundType || "apertura"}).`,
+          "Descartando abstracciones prematuras para priorizar entrega rápida.",
+        ],
+        critico: [
+          `Revisando supuestos ocultos y casos límite en "${topic}" (${roundType || "apertura"}).`,
+          "Contrastando costes de contexto, fallos parciales y mantenibilidad.",
+        ],
+      };
+      const steps = thinkingSteps[stance] || thinkingSteps.pragmatico;
+      const delayMs = Number(this.config.streamDelayMs) || 0;
+      for (const step of steps) {
+        if (delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+        onEvent({ kind: "thinking", text: step });
+      }
+    }
 
     const templates = {
       cauteloso: {

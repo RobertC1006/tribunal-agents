@@ -91,6 +91,7 @@ export function runProcess({
   input,
   cwd,
   signal,
+  onStdoutLine,
 }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -106,6 +107,7 @@ export function runProcess({
     });
 
     let stdout = "";
+    let stdoutLineBuffer = "";
     let stderr = "";
     let totalBytes = 0;
     let finished = false;
@@ -165,6 +167,14 @@ export function runProcess({
 
     child.stdout.on("data", (chunk) => {
       stdout = collect(stdout, chunk);
+      if (!finished && onStdoutLine) {
+        stdoutLineBuffer += chunk;
+        const lines = stdoutLineBuffer.split("\n");
+        stdoutLineBuffer = lines.pop();
+        for (const line of lines) {
+          onStdoutLine(line.replace(/\r$/, ""));
+        }
+      }
     });
 
     child.stderr.on("data", (chunk) => {
@@ -189,6 +199,10 @@ export function runProcess({
       cleanupTimers();
       if (!finished) {
         finished = true;
+        if (onStdoutLine && stdoutLineBuffer) {
+          onStdoutLine(stdoutLineBuffer.replace(/\r$/, ""));
+          stdoutLineBuffer = "";
+        }
         if (code === 0 && !allowEmptyOutput && !stdout.trim()) {
           reject(new Error(`"${command}" terminó sin respuesta${stderr.trim() ? `: ${stderr.trim()}` : "."}`));
         } else if (code === 0) {

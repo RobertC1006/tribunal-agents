@@ -53,6 +53,15 @@ export class SessionStore {
     return path.join(this.sessionsDir, "attachments");
   }
 
+  getTracesDir() {
+    return path.join(this.sessionsDir, "traces");
+  }
+
+  getTracePath(sessionId) {
+    assertValidSessionId(sessionId);
+    return path.join(this.getTracesDir(), `${sessionId}.trace.json`);
+  }
+
   getAttachmentPath(fileName) {
     if (typeof fileName !== "string" || !ATTACHMENT_NAME_PATTERN.test(fileName)) {
       const error = new Error(`Nombre de adjunto inválido: "${fileName}".`);
@@ -152,6 +161,50 @@ export class SessionStore {
       } else {
         await rm(draftPath, { force: true });
       }
+    } finally {
+      await rm(lockPath, { force: true });
+    }
+  }
+
+  async loadTrace(sessionId) {
+    const tracePath = this.getTracePath(sessionId);
+    try {
+      const raw = await readFile(tracePath, "utf-8");
+      return JSON.parse(raw);
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    }
+  }
+
+  async saveRoundTrace(sessionId, roundTrace) {
+    assertValidSessionId(sessionId);
+    const tracesDir = this.getTracesDir();
+    await mkdir(tracesDir, { recursive: true });
+    const tracePath = this.getTracePath(sessionId);
+    const lockPath = path.join(tracesDir, `${sessionId}.trace.lock`);
+
+    await acquireLock(lockPath);
+    try {
+      const existing = (await this.loadTrace(sessionId)) || {
+        sessionId,
+        updatedAt: new Date().toISOString(),
+        rounds: [],
+      };
+      const rounds = Array.isArray(existing.rounds) ? [...existing.rounds] : [];
+      const index = rounds.findIndex((r) => r.number === roundTrace.number);
+      if (index >= 0) {
+        rounds[index] = roundTrace;
+      } else {
+        rounds.push(roundTrace);
+      }
+      const next = {
+        sessionId,
+        updatedAt: new Date().toISOString(),
+        rounds,
+      };
+      await writeAtomic(tracePath, JSON.stringify(next, null, 2));
+      return next;
     } finally {
       await rm(lockPath, { force: true });
     }
