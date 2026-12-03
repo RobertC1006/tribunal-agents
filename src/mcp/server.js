@@ -44,6 +44,10 @@ const TOOLS = [
           maximum: 3600,
           description: "Timeout por agente en segundos (opcional; por defecto 90s o 300s con workspaceDir).",
         },
+        liveThinking: {
+          type: "boolean",
+          description: "Activa deliberación en vivo y guarda trazas aparte en sessions/traces/ (opcional; usa tribunal.config.json).",
+        },
       },
       required: ["topic"],
     },
@@ -73,6 +77,10 @@ const TOOLS = [
           maximum: 3600,
           description: "Timeout por agente en segundos (opcional; por defecto el del caso).",
         },
+        liveThinking: {
+          type: "boolean",
+          description: "Activa deliberación en vivo y guarda trazas aparte (opcional).",
+        },
       },
       required: ["sessionId", "objection"],
     },
@@ -95,6 +103,10 @@ const TOOLS = [
           minimum: 1,
           maximum: 3600,
           description: "Timeout por agente en segundos (opcional).",
+        },
+        liveThinking: {
+          type: "boolean",
+          description: "Activa deliberación en vivo y guarda trazas aparte (opcional).",
         },
       },
       required: ["sessionId"],
@@ -182,6 +194,17 @@ const TOOLS = [
     },
   },
   {
+    name: "inspeccionar_traza",
+    description: "Lee la traza de deliberación y herramientas guardada aparte para una sesión (0 tokens).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string", description: "ID de la sesión cuya traza se quiere leer." },
+      },
+      required: ["sessionId"],
+    },
+  },
+  {
     name: "listar_casos",
     description: "Lista todas las sesiones guardadas del Tribunal (ID, estado, rondas y tema).",
     inputSchema: {
@@ -203,8 +226,72 @@ function formatSessionForMcp(session, store) {
   return `${renderMarkdownTranscript(session)}\n---\n**Acta guardada:** \`${store.getMarkdownPath(session.id)}\``;
 }
 
-async function handleToolCall(name, args = {}, signal) {
+function formatTraceForMcp(sessionId, trace, store) {
+  if (!trace?.rounds?.length) {
+    return `No hay traza de deliberación guardada para \`${sessionId}\`.`;
+  }
+  const lines = [`# Traza de deliberación: \`${sessionId}\``, ""];
+  for (const round of trace.rounds) {
+    lines.push(`## Ronda ${round.number} — ${round.type}`, "");
+    for (const [agentName, info] of Object.entries(round.agents || {})) {
+      lines.push(`### ${agentName}${info.truncated ? " (truncada)" : ""}`, "");
+      for (const step of info.steps || []) {
+        const icon = step.kind === "tool" ? "🔧" : "💭";
+        lines.push(`- ${icon} ${step.text}`);
+      }
+      lines.push("");
+    }
+  }
+  lines.push("---", `**Traza guardada:** \`${store.getTracePath(sessionId)}\``);
+  return lines.join("\n");
+}
+
+function createProgressReporter(progressToken, signal) {
+  if (progressToken === undefined || progressToken === null) return {};
+  let stepCount = 0;
+  let lastEventAt = 0;
+
+  const notify = (message) => {
+    if (signal?.aborted) return;
+    stepCount += 1;
+    send({
+      jsonrpc: "2.0",
+      method: "notifications/progress",
+      params: { progressToken, progress: stepCount, message },
+    });
+  };
+
+  return {
+    onAgentStart: ({ agent, roundNumber, roundType }) => {
+      notify(`Ronda ${roundNumber} (${roundType}) · ${agent}: iniciando`);
+    },
+    onAgentEvent: ({ agent, kind, text }) => {
+      if (kind !== "tool" && kind !== "status" && kind !== "thinking") return;
+      const now = Date.now();
+      if (kind === "thinking" && now - lastEventAt < 400) return;
+      lastEventAt = now;
+      const snippet = String(text || "").replace(/\s+/g, " ").trim().slice(0, 140);
+      if (!snippet) return;
+      const icon = kind === "tool" ? "🔧" : "💭";
+      notify(`[${agent}] ${icon} ${snippet}`);
+    },
+    onAgentDone: ({ agent, roundNumber, ok, durationMs, error }) => {
+      const sec = (Number(durationMs || 0) / 1000).toFixed(1);
+      notify(
+        ok
+          ? `Ronda ${roundNumber} · ${agent}: listo (${sec}s)`
+          : `Ronda ${roundNumber} · ${agent}: error (${String(error || "").slice(0, 80)})`,
+      );
+    },
+    onRound: (round) => {
+      notify(`Ronda ${round.number} (${round.type}) guardada`);
+    },
+  };
+}
+
+async function handleToolCall(name, args = {}, signal, progressToken) {
   const { config, store, engine } = await loadRuntime();
+  const progressCallbacks = createProgressReporter(progressToken, signal);
 
   if (name === "abrir_caso") {
     if (!args.topic || typeof args.topic !== "string") {
@@ -217,8 +304,10 @@ async function handleToolCall(name, args = {}, signal) {
       images: args.images,
       agents: args.agents,
       signal,
+      ...progressCallbacks,
       ...(args.debateRounds !== undefined ? { debateRounds: args.debateRounds } : {}),
       ...(args.timeoutSec !== undefined ? { timeoutMs: args.timeoutSec * 1000 } : {}),
+      ...(args.liveThinking !== undefined ? { liveThinking: Boolean(args.liveThinking) } : {}),
     });
     return formatSessionForMcp(session, store);
   }
@@ -233,7 +322,9 @@ async function handleToolCall(name, args = {}, signal) {
       images: args.images,
       targetAgents: args.targetAgents,
       signal,
+      ...progressCallbacks,
       ...(args.timeoutSec !== undefined ? { timeoutMs: args.timeoutSec * 1000 } : {}),
+      ...(args.liveThinking !== undefined ? { liveThinking: Boolean(args.liveThinking) } : {}),
     });
     return formatSessionForMcp(session, store);
   }
@@ -246,7 +337,9 @@ async function handleToolCall(name, args = {}, signal) {
       sessionId: args.sessionId,
       targetAgents: args.targetAgents,
       signal,
+      ...progressCallbacks,
       ...(args.timeoutSec !== undefined ? { timeoutMs: args.timeoutSec * 1000 } : {}),
+      ...(args.liveThinking !== undefined ? { liveThinking: Boolean(args.liveThinking) } : {}),
     });
     return formatSessionForMcp(session, store);
   }
@@ -304,6 +397,14 @@ async function handleToolCall(name, args = {}, signal) {
     }
     const session = await engine.inspectCase(args.sessionId);
     return formatSessionForMcp(session, store);
+  }
+
+  if (name === "inspeccionar_traza") {
+    if (!args.sessionId) {
+      throw new Error("El argumento 'sessionId' es obligatorio.");
+    }
+    const trace = await engine.inspectTrace(args.sessionId);
+    return formatTraceForMcp(args.sessionId, trace, store);
   }
 
   if (name === "listar_casos") {
@@ -370,10 +471,11 @@ async function handleRequest(msg) {
     if (method === "tools/call") {
       const toolName = params?.name;
       const toolArgs = params?.arguments || {};
+      const progressToken = params?._meta?.progressToken;
       const controller = new AbortController();
       inFlight.set(id, controller);
       try {
-        const text = await handleToolCall(toolName, toolArgs, controller.signal);
+        const text = await handleToolCall(toolName, toolArgs, controller.signal, progressToken);
         send({
           jsonrpc: "2.0",
           id,
