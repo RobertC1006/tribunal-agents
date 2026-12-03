@@ -125,6 +125,7 @@ test("servidor MCP responde initialize, tools/list y ejecuta abrir_caso, listar_
       "debatir_caso",
       "destacar_fragmento",
       "inspeccionar_caso",
+      "inspeccionar_traza",
       "listar_agentes",
       "listar_casos",
       "proponer_sentencia",

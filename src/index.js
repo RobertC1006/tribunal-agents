@@ -3,6 +3,14 @@ import path from "node:path";
 import { loadConfig } from "./config/loadConfig.js";
 import { editConfig, printAgents } from "./config/configEditor.js";
 import { TribunalEngine } from "./engine/tribunalEngine.js";
+import {
+  buildMcpInstallCommand,
+  formatShellCommand,
+  installMcpClient,
+  MCP_CLIENTS,
+  removeMcpClient,
+  resolveServerSpec,
+} from "./mcp/installer.js";
 import { runOpenCaseWizard } from "./openCaseWizard.js";
 import { formatVerdict } from "./sessions/contextBuilder.js";
 import { SessionStore } from "./sessions/sessionStore.js";
@@ -62,6 +70,7 @@ async function main() {
 
   const config = await loadConfig();
   if (command === "configurar") return editConfig();
+  if (command === "mcp") return handleMcp({ args, isInteractive });
   if (command === "agentes") {
     console.log(`\n${divider("Agentes configurados", 96)}\n`);
     printAgents(config);
@@ -141,6 +150,7 @@ async function runMainMenu() {
       { value: "ver", label: "Ver o cuestionar un caso", detail: `${cases.length} guardados`, color: 93 },
       { value: "agentes", label: "Ver agentes configurados", detail: `${Object.keys(config.agents).length} perfiles`, color: 92 },
       { value: "configurar", label: "Configurar modelos y perfiles", detail: "añadir, cambiar o eliminar", color: 95 },
+      { value: "mcp", label: "Integración MCP (Claude, Codex, AGY)", detail: "instalar, quitar o ver comandos", color: 94 },
       { value: "salir", label: "Salir", color: 90 },
     ]);
 
@@ -162,6 +172,8 @@ async function runMainMenu() {
       console.log();
     } else if (action === "configurar") {
       await editConfig();
+    } else if (action === "mcp") {
+      await handleMcp({ args: [], isInteractive: true });
     }
   }
 }
@@ -211,6 +223,104 @@ async function promptSessionFollowUp(sessionId, { config, engine, store }) {
       console.error(`\n${colorize("Error:", "1;91")} ${error.message}`);
     }
   }
+}
+
+async function handleMcp({ args = [], isInteractive = false }) {
+  let mode;
+  const cleanArgs = [];
+  for (const arg of args) {
+    if (arg === "--local") mode = "local";
+    else if (arg === "--npx") mode = "npx";
+    else cleanArgs.push(arg);
+  }
+
+  let [action, clientsRaw] = cleanArgs;
+  if (!action) {
+    if (!isInteractive) {
+      action = "mostrar";
+    } else {
+      action = await select("Integración MCP (Claude Code, Codex y Antigravity)", [
+        { value: "instalar", label: "Instalar MCP automáticamente", detail: "registra agent-tribunal en los CLIs elegidos", color: 92 },
+        { value: "mostrar", label: "Ver comandos de registro", detail: "muestra los comandos listos para copiar", color: 96 },
+        { value: "desinstalar", label: "Quitar registro MCP", detail: "elimina agent-tribunal de los CLIs elegidos", color: 91 },
+        { value: "volver", label: "Volver", color: 90 },
+      ]);
+      if (!action || action === "volver") return;
+    }
+  }
+
+  if (!["instalar", "desinstalar", "mostrar"].includes(action)) {
+    throw new Error('Uso: pnpm start mcp <instalar|desinstalar|mostrar> [claude,codex,agy|todos] [--local|--npx]');
+  }
+
+  let clients;
+  if (!clientsRaw || clientsRaw === "todos" || clientsRaw === "all") {
+    if (!clientsRaw && isInteractive && action !== "mostrar") {
+      clients = await select(
+        action === "instalar" ? "¿En qué clientes quieres registrar el MCP?" : "¿De qué clientes quieres quitar el MCP?",
+        [
+          { value: "claude", label: "Claude Code (claude)", color: 95 },
+          { value: "codex", label: "Codex (codex)", color: 92 },
+          { value: "agy", label: "Antigravity (agy)", color: 96 },
+        ],
+        { selected: MCP_CLIENTS, multiple: true },
+      );
+      if (!clients?.length) return;
+    } else {
+      clients = [...MCP_CLIENTS];
+    }
+  } else {
+    clients = [...new Set(clientsRaw.split(",").map((c) => c.trim().toLowerCase()).filter(Boolean))];
+  }
+
+  if (!mode && isInteractive && action !== "desinstalar") {
+    const defaultSpec = resolveServerSpec();
+    mode = await select("¿Cómo ejecutará el cliente el servidor MCP?", [
+      {
+        value: "local",
+        label: "Copia local del repositorio",
+        detail: "usa node y esta carpeta (tribunal.config.json local)",
+        isDefault: defaultSpec.mode === "local",
+        color: 96,
+      },
+      {
+        value: "npx",
+        label: "Paquete npx desde GitHub",
+        detail: "usa ~/.agent-tribunal/ sin depender de esta carpeta",
+        isDefault: defaultSpec.mode === "npx",
+        color: 93,
+      },
+    ]);
+    if (!mode) return;
+  }
+
+  const serverSpec = resolveServerSpec({ mode });
+
+  if (action === "mostrar") {
+    console.log(`\n${divider(`Comandos MCP (modo ${serverSpec.mode})`, 96)}\n`);
+    for (const client of clients) {
+      const cmd = buildMcpInstallCommand(client, serverSpec);
+      console.log(`  ${colorize(client, "1;96")}:`);
+      console.log(`    ${formatShellCommand(cmd.command, cmd.args)}\n`);
+    }
+    return;
+  }
+
+  console.log(`\n${divider(action === "instalar" ? "Instalando servidor MCP" : "Quitando servidor MCP", 94)}\n`);
+  for (const client of clients) {
+    const res =
+      action === "instalar"
+        ? await installMcpClient(client, { serverSpec })
+        : await removeMcpClient(client);
+    if (res.ok) {
+      const detail = res.updated ? " (actualizado)" : "";
+      console.log(`  ${colorize("✓", "1;92")} ${colorize(client, "1;97")}${detail}`);
+      console.log(`    ${colorize(res.commandLine, 90)}`);
+    } else {
+      console.log(`  ${colorize("✗", "1;91")} ${colorize(client, "1;97")}: ${res.error}`);
+    }
+  }
+  console.log();
 }
 
 async function handleReopen({ args, engine, isInteractive }) {
@@ -741,6 +851,8 @@ ${colorize("Comandos directos:", "1;93")}
   pnpm start reabrir [id]  ${colorize("(reabre un caso cerrado tras la sentencia)", 90)}
   pnpm start agentes       ${colorize("(lista perfiles con sus colores, modelos y timeout)", 90)}
   pnpm start configurar    ${colorize("(añadir perfil, cambiar modelo, predeterminados, timeout o modo en vivo)", 90)}
+  pnpm start mcp [instalar|desinstalar|mostrar] [claude,codex,agy|todos] [--local|--npx]
+                           ${colorize("(registra o consulta el servidor MCP para Claude, Codex y Antigravity)", 90)}
 
 ${colorize("Opciones:", "1;93")}
   --vivo / --sin-vivo      ${colorize("(activa o desactiva la deliberación en vivo para esa ejecución)", 90)}
