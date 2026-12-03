@@ -19,6 +19,7 @@ export function createAgentsRouter() {
       data: {
         supportedTypes: listSupportedAgentTypes(),
         defaultAgents: config.defaultAgents,
+        liveThinking: Boolean(config.liveThinking),
         agents: configured,
       },
     });

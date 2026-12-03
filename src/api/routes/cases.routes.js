@@ -46,6 +46,7 @@ export function createCasesRouter() {
         agents,
         includeDebateRound = true,
         debateRounds,
+        liveThinking,
       } = req.body || {};
 
       if (!topic || typeof topic !== "string") {
@@ -54,21 +55,36 @@ export function createCasesRouter() {
       checkNames(agents, "agents");
       await saveUploads(engine.store, imageUploads, uploads);
       const timeoutMs = parseTimeoutMs(req.body);
+      const liveOption = parseLiveThinking(liveThinking);
 
-      const session = await engine.openCase({
-        topic,
-        context,
-        workspaceDir,
-        images: [...(Array.isArray(images) ? images : []), ...uploads],
-        agents,
-        signal: abortOnClose(res),
-        ...(debateRounds !== undefined ? { debateRounds } : { includeDebateRound }),
-        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      await respondSessionOperation(req, res, {
+        statusCode: 201,
+        uploads,
+        run: (callbacks) =>
+          engine.openCase({
+            topic,
+            context,
+            workspaceDir,
+            images: [...(Array.isArray(images) ? images : []), ...uploads],
+            agents,
+            ...callbacks,
+            ...(debateRounds !== undefined ? { debateRounds } : { includeDebateRound }),
+            ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+            ...(liveOption !== undefined ? { liveThinking: liveOption } : {}),
+          }),
       });
-
-      res.status(201).json({ ok: true, data: session });
     } catch (error) {
       await dropUploads(error, uploads);
+      next(error);
+    }
+  });
+
+  router.get("/:sessionId/traza", async (req, res, next) => {
+    try {
+      const { engine } = req.tribunal;
+      const trace = await engine.inspectTrace(req.params.sessionId);
+      res.json({ ok: true, data: trace });
+    } catch (error) {
       next(error);
     }
   });
@@ -87,7 +103,7 @@ export function createCasesRouter() {
     const uploads = [];
     try {
       const { engine } = req.tribunal;
-      const { objection, targetAgents, images = [], imageUploads = [] } = req.body || {};
+      const { objection, targetAgents, images = [], imageUploads = [], liveThinking } = req.body || {};
 
       if (!objection || typeof objection !== "string") {
         throw badRequest("El campo 'objection' es obligatorio y debe ser texto.");
@@ -95,17 +111,23 @@ export function createCasesRouter() {
       checkNames(targetAgents, "targetAgents");
       await saveUploads(engine.store, imageUploads, uploads);
       const timeoutMs = parseTimeoutMs(req.body);
+      const liveOption = parseLiveThinking(liveThinking);
 
-      const session = await engine.challengeCase({
+      await respondSessionOperation(req, res, {
+        statusCode: 200,
         sessionId: req.params.sessionId,
-        objection,
-        images: [...(Array.isArray(images) ? images : []), ...uploads],
-        targetAgents,
-        signal: abortOnClose(res),
-        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        uploads,
+        run: (callbacks) =>
+          engine.challengeCase({
+            sessionId: req.params.sessionId,
+            objection,
+            images: [...(Array.isArray(images) ? images : []), ...uploads],
+            targetAgents,
+            ...callbacks,
+            ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+            ...(liveOption !== undefined ? { liveThinking: liveOption } : {}),
+          }),
       });
-
-      res.json({ ok: true, data: session });
     } catch (error) {
       await dropUploads(error, uploads);
       next(notFound(error, req.params.sessionId));
@@ -115,18 +137,23 @@ export function createCasesRouter() {
   router.post("/:sessionId/debatir", async (req, res, next) => {
     try {
       const { engine } = req.tribunal;
-      const { targetAgents } = req.body || {};
+      const { targetAgents, liveThinking } = req.body || {};
       checkNames(targetAgents, "targetAgents");
       const timeoutMs = parseTimeoutMs(req.body);
+      const liveOption = parseLiveThinking(liveThinking);
 
-      const session = await engine.debateCase({
+      await respondSessionOperation(req, res, {
+        statusCode: 200,
         sessionId: req.params.sessionId,
-        targetAgents,
-        signal: abortOnClose(res),
-        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        run: (callbacks) =>
+          engine.debateCase({
+            sessionId: req.params.sessionId,
+            targetAgents,
+            ...callbacks,
+            ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+            ...(liveOption !== undefined ? { liveThinking: liveOption } : {}),
+          }),
       });
-
-      res.json({ ok: true, data: session });
     } catch (error) {
       next(notFound(error, req.params.sessionId));
     }
@@ -247,6 +274,58 @@ async function saveUploads(store, imageUploads, saved) {
     throw badRequest(`Se admiten como máximo ${MAX_IMAGE_UPLOADS} imágenes por envío.`);
   }
   for (const item of imageUploads) saved.push(await store.saveAttachment(item));
+}
+
+function parseLiveThinking(value) {
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") {
+    throw badRequest("El campo 'liveThinking' debe ser booleano (true o false).");
+  }
+  return value;
+}
+
+function wantsEventStream(req) {
+  return Boolean(req.body?.stream === true || String(req.headers?.accept || "").includes("text/event-stream"));
+}
+
+async function respondSessionOperation(req, res, { statusCode = 200, sessionId, uploads = [], run }) {
+  const signal = abortOnClose(res);
+  if (!wantsEventStream(req)) {
+    const session = await run({ signal });
+    res.status(statusCode).json({ ok: true, data: session });
+    return;
+  }
+
+  res.status(200);
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders?.();
+
+  const send = (event, data) => {
+    if (res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  try {
+    const session = await run({
+      signal,
+      onAgentStart: (ev) => send("agent_start", ev),
+      onAgentEvent: (ev) => send("agent_event", ev),
+      onAgentDone: (ev) => send("agent_done", ev),
+      onRound: (round, trace) => send("round_done", { round, trace: trace || null }),
+    });
+    send("done", { session });
+    if (!res.writableEnded) res.end();
+  } catch (error) {
+    const mapped = sessionId ? notFound(error, sessionId) : error;
+    await dropUploads(mapped, uploads);
+    if (!res.writableEnded && !signal.aborted) {
+      send("error", { error: mapped.message, statusCode: mapped.statusCode || 500 });
+      res.end();
+    }
+  }
 }
 
 async function dropUploads(error, uploads) {
