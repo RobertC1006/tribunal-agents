@@ -33,6 +33,10 @@ export class CodexAgent extends BaseAgent {
     if (liveThinking && !extraArgs.includes("--json")) {
       args.push("--json");
     }
+    const hasReasoningSummary = extraArgs.some((arg) => arg.includes("model_reasoning_summary"));
+    if (liveThinking && !hasReasoningSummary) {
+      args.push("-c", "model_reasoning_summary=detailed");
+    }
     if (extraArgs.length) {
       args.push(...extraArgs);
     }

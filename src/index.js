@@ -11,6 +11,7 @@ import {
   agentOptions,
   askLine,
   banner,
+  browseTraceInteractive,
   colorize,
   createRoundProgress,
   divider,
@@ -25,8 +26,24 @@ const ROUND_COLORS = {
   cuestionamiento: 95,
 };
 
+function extractLiveFlag(rawArgs = []) {
+  let liveThinking;
+  const positional = [];
+  for (const arg of rawArgs) {
+    if (arg === "--vivo" || arg === "--live") {
+      liveThinking = true;
+    } else if (arg === "--sin-vivo" || arg === "--no-live") {
+      liveThinking = false;
+    } else {
+      positional.push(arg);
+    }
+  }
+  return { args: positional, liveThinking };
+}
+
 async function main() {
-  const [command, ...args] = process.argv.slice(2);
+  const [command, ...rawArgs] = process.argv.slice(2);
+  const { args, liveThinking } = extractLiveFlag(rawArgs);
   const isInteractive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
   if (command === "help" || command === "--help" || command === "-h") {
@@ -56,22 +73,27 @@ async function main() {
   const engine = new TribunalEngine({ config, store });
 
   if (command === "abrir") {
-    await handleOpen({ args, config, engine, store, isInteractive });
+    await handleOpen({ args, config, engine, store, isInteractive, liveThinking });
     return;
   }
 
   if (command === "cuestionar") {
-    await handleChallenge({ args, config, engine, store, isInteractive });
+    await handleChallenge({ args, config, engine, store, isInteractive, liveThinking });
     return;
   }
 
   if (command === "debatir") {
-    await handleDebate({ args, config, engine, store, isInteractive });
+    await handleDebate({ args, config, engine, store, isInteractive, liveThinking });
     return;
   }
 
   if (command === "ver") {
     await handleView({ args, config, engine, isInteractive });
+    return;
+  }
+
+  if (command === "traza") {
+    await handleTrace({ args, config, engine, isInteractive });
     return;
   }
 
@@ -147,9 +169,14 @@ async function runMainMenu() {
 async function promptSessionFollowUp(sessionId, { config, engine, store }) {
   while (true) {
     const current = await engine.inspectCase(sessionId);
+    const trace = await engine.inspectTrace(sessionId).catch(() => null);
+    const traceOption = trace?.rounds?.length
+      ? [{ value: "traza", label: "Ver traza de pensamiento", detail: `${trace.rounds.length} rondas guardadas aparte`, color: 94 }]
+      : [];
     const options =
       current.status === "cerrada"
         ? [
+            ...traceOption,
             { value: "reabrir", label: "Reabrir caso", detail: "vuelve a habilitar cuestionamientos, réplicas y destacados", color: 92 },
             { value: "volver", label: "Volver al menú", detail: "caso cerrado · guardado en disco", color: 90 },
           ]
@@ -157,6 +184,7 @@ async function promptSessionFollowUp(sessionId, { config, engine, store }) {
             { value: "cuestionar", label: "Escribir cuestionamiento", detail: "envía una objeción o repregunta como juez", color: 95 },
             { value: "debatir", label: "Redebatir última ronda", detail: "los magistrados se replican entre sí", color: 93 },
             { value: "destacar", label: "Destacar un fragmento", detail: "fíjalo para que los agentes lo aborden", color: 96 },
+            ...traceOption,
             { value: "sentencia", label: "Dictar sentencia", detail: "redáctala o elige un magistrado", color: 92 },
             { value: "volver", label: "Dejar dormida y volver al menú", detail: "0 memoria · guardada en disco", color: 90 },
           ];
@@ -165,7 +193,9 @@ async function promptSessionFollowUp(sessionId, { config, engine, store }) {
     if (!next || next === "volver") return;
 
     try {
-      if (next === "reabrir") {
+      if (next === "traza") {
+        await handleTrace({ args: [sessionId], config, engine, isInteractive: true });
+      } else if (next === "reabrir") {
         await engine.reopenCase(sessionId);
         console.log(`\n${colorize("✓", "1;92")} Caso ${sessionId} reabierto (estado: dormida).\n`);
       } else if (next === "cuestionar") {
@@ -201,13 +231,13 @@ async function withAbortOnSigint(fn) {
   const onSigint = () => controller.abort();
   process.once("SIGINT", onSigint);
   try {
-    return await fn(controller.signal);
+    return await fn(controller.signal, () => controller.abort());
   } finally {
     process.off("SIGINT", onSigint);
   }
 }
 
-async function handleOpen({ args, config, engine, store, isInteractive }) {
+async function handleOpen({ args, config, engine, store, isInteractive, liveThinking }) {
   if (!args.length && isInteractive) {
     return runOpenCaseWizard({
       config,
@@ -217,6 +247,7 @@ async function handleOpen({ args, config, engine, store, isInteractive }) {
         workspaceDir: form.workspaceDir ? path.resolve(form.cwd, form.workspaceDir) : "",
         images: parseImagePaths(form.imagesInput).map((file) => path.resolve(form.cwd, file)),
         debateRounds: form.debateRounds || "1",
+        liveThinking,
       }, { config, engine, store }),
     });
   }
@@ -226,14 +257,15 @@ async function handleOpen({ args, config, engine, store, isInteractive }) {
     throw new Error('Debes indicar un tema. Ej: pnpm start abrir "¿SQLite o Postgres?"');
   }
   return launchCase({
-    topic, context, workspaceDir, images: [], agents: parseAgentNames(agentsCsv), debateRounds, timeoutSec,
+    topic, context, workspaceDir, images: [], agents: parseAgentNames(agentsCsv), debateRounds, timeoutSec, liveThinking,
   }, { config, engine, store });
 }
 
-async function launchCase({ topic, context, workspaceDir, images, agents, debateRounds, timeoutSec }, { config, engine, store }) {
+async function launchCase({ topic, context, workspaceDir, images, agents, debateRounds, timeoutSec, liveThinking }, { config, engine, store }) {
   const parsedTimeoutMs = timeoutSec
     ? (/^\d+$/.test(timeoutSec) ? Number(timeoutSec) * 1000 : NaN)
     : undefined;
+  const effectiveLive = liveThinking ?? Boolean(config.liveThinking);
 
   const chosen = agents.length ? agents : config.defaultAgents;
   const sub = [
@@ -241,16 +273,21 @@ async function launchCase({ topic, context, workspaceDir, images, agents, debate
     workspaceDir ? `Proyecto: ${workspaceDir}` : "",
     images.length ? `Imágenes: ${images.length}` : "",
     parsedTimeoutMs ? `Timeout: ${Math.round(parsedTimeoutMs / 1000)}s` : "",
+    effectiveLive ? "Deliberación en vivo" : "",
     `Magistrados: ${chosen.join(", ")}`,
   ]
     .filter(Boolean)
     .join(" · ");
   console.log(`\n${banner(`⚖️  TRIBUNAL · ${topic}`, sub)}\n`);
 
-  const progress = createRoundProgress(config.agents);
+  let progress;
   try {
-    const session = await withAbortOnSigint((signal) =>
-      engine.openCase({
+    const session = await withAbortOnSigint((signal, abort) => {
+      progress = createRoundProgress(config.agents, process.stdout, {
+        liveThinking: effectiveLive,
+        onAbort: abort,
+      });
+      return engine.openCase({
         topic,
         context,
         workspaceDir,
@@ -258,23 +295,27 @@ async function launchCase({ topic, context, workspaceDir, images, agents, debate
         agents,
         debateRounds: /^\d+$/.test(debateRounds) ? Number(debateRounds) : NaN,
         ...(parsedTimeoutMs !== undefined ? { timeoutMs: parsedTimeoutMs } : {}),
+        ...(liveThinking !== undefined ? { liveThinking } : {}),
         signal,
         onAgentStart: (ev) => progress.start(ev),
+        onAgentEvent: (ev) => progress.event(ev),
         onAgentDone: (ev) => progress.done(ev),
-        onRound: (round) => {
-          progress.stop();
-          printRound(round, config.agents);
+        onRound: async (round, roundTrace) => {
+          await progress.finishRound({ keepVisible: true });
+          printRound(round, config.agents, {
+            roundTrace: effectiveLive && !process.stdout.isTTY ? roundTrace : undefined,
+          });
         },
-      })
-    );
-    printSavedSession(session, store);
+      });
+    });
+    printSavedSession(session, store, { showTraceHint: effectiveLive });
     return session;
   } finally {
-    progress.stop();
+    progress?.stop();
   }
 }
 
-async function handleChallenge({ args, config, engine, store, isInteractive }) {
+async function handleChallenge({ args, config, engine, store, isInteractive, liveThinking }) {
   let [sessionId, objection, agentsCsv] = args;
   let targetAgents = parseAgentNames(agentsCsv);
   let images = [];
@@ -306,31 +347,40 @@ async function handleChallenge({ args, config, engine, store, isInteractive }) {
     throw new Error('Uso: pnpm start cuestionar <sessionId> "<tu objeción>" [agente1,agente2]');
   }
 
+  const effectiveLive = liveThinking ?? Boolean(config.liveThinking);
   console.log(`\n${divider(`Reabriendo ${sessionId}`, 95)}\n`);
-  const progress = createRoundProgress(config.agents);
+  let progress;
   try {
-    const session = await withAbortOnSigint((signal) =>
-      engine.challengeCase({
+    const session = await withAbortOnSigint((signal, abort) => {
+      progress = createRoundProgress(config.agents, process.stdout, {
+        liveThinking: effectiveLive,
+        onAbort: abort,
+      });
+      return engine.challengeCase({
         sessionId,
         objection,
         images,
         targetAgents,
+        ...(liveThinking !== undefined ? { liveThinking } : {}),
         signal,
         onAgentStart: (ev) => progress.start(ev),
+        onAgentEvent: (ev) => progress.event(ev),
         onAgentDone: (ev) => progress.done(ev),
-        onRound: (round) => {
-          progress.stop();
-          printRound(round, config.agents);
+        onRound: async (round, roundTrace) => {
+          await progress.finishRound({ keepVisible: true });
+          printRound(round, config.agents, {
+            roundTrace: effectiveLive && !process.stdout.isTTY ? roundTrace : undefined,
+          });
         },
-      })
-    );
-    printSavedSession(session, store);
+      });
+    });
+    printSavedSession(session, store, { showTraceHint: effectiveLive });
   } finally {
-    progress.stop();
+    progress?.stop();
   }
 }
 
-async function handleDebate({ args, config, engine, store, isInteractive }) {
+async function handleDebate({ args, config, engine, store, isInteractive, liveThinking }) {
   let [sessionId, agentsCsv] = args;
   let targetAgents = parseAgentNames(agentsCsv);
 
@@ -355,25 +405,34 @@ async function handleDebate({ args, config, engine, store, isInteractive }) {
     if (!targetAgents) return;
   }
 
+  const effectiveLive = liveThinking ?? Boolean(config.liveThinking);
   console.log(`\n${divider(`Réplica en ${sessionId}`, TRIBUNAL_GOLD)}\n`);
-  const progress = createRoundProgress(config.agents);
+  let progress;
   try {
-    const session = await withAbortOnSigint((signal) =>
-      engine.debateCase({
+    const session = await withAbortOnSigint((signal, abort) => {
+      progress = createRoundProgress(config.agents, process.stdout, {
+        liveThinking: effectiveLive,
+        onAbort: abort,
+      });
+      return engine.debateCase({
         sessionId,
         targetAgents,
+        ...(liveThinking !== undefined ? { liveThinking } : {}),
         signal,
         onAgentStart: (ev) => progress.start(ev),
+        onAgentEvent: (ev) => progress.event(ev),
         onAgentDone: (ev) => progress.done(ev),
-        onRound: (round) => {
-          progress.stop();
-          printRound(round, config.agents);
+        onRound: async (round, roundTrace) => {
+          await progress.finishRound({ keepVisible: true });
+          printRound(round, config.agents, {
+            roundTrace: effectiveLive && !process.stdout.isTTY ? roundTrace : undefined,
+          });
         },
-      })
-    );
-    printSavedSession(session, store);
+      });
+    });
+    printSavedSession(session, store, { showTraceHint: effectiveLive });
   } finally {
-    progress.stop();
+    progress?.stop();
   }
 }
 
@@ -399,6 +458,51 @@ async function handleView({ args, config, engine, isInteractive }) {
   for (const verdict of session.verdicts ?? []) printVerdict(verdict);
   console.log();
   return session;
+}
+
+async function handleTrace({ args, config, engine, isInteractive }) {
+  let [sessionId] = args;
+  if (!sessionId && isInteractive) {
+    sessionId = await pickSession(engine, "Elige un caso para ver su traza");
+    if (!sessionId) return null;
+  }
+  if (!sessionId) {
+    throw new Error("Uso: pnpm start traza <sessionId>");
+  }
+
+  const trace = await engine.inspectTrace(sessionId);
+  if (!trace || !trace.rounds?.length) {
+    console.log(colorize(`\nNo hay traza de pensamiento guardada para ${sessionId}.\n`, 90));
+    return null;
+  }
+
+  console.log(`\n${banner(`Traza de pensamiento · ${sessionId}`, `${trace.rounds.length} rondas registradas`)}\n`);
+  if (isInteractive) {
+    await browseTraceInteractive(sessionId, trace, config.agents);
+    console.log();
+    return trace;
+  }
+
+  const contentWidth = Math.min(82, Math.max(44, (process.stdout.columns || 90) - 10));
+  for (const round of trace.rounds) {
+    const roundColor = ROUND_COLORS[round.type] || 96;
+    console.log(`\n${divider(`Ronda ${round.number} · ${String(round.type || "").toUpperCase()}`, roundColor)}`);
+    for (const [agentName, info] of Object.entries(round.agents || {})) {
+      const color = agentColor(config.agents, agentName);
+      const bar = colorize("│", color);
+      console.log(`\n  ${colorize("╭─", color)} ${colorize(agentName, `1;${color}`)}${info.truncated ? colorize(" · truncada", 90) : ""}`);
+      for (const step of info.steps || []) {
+        const prefix = step.kind === "tool" ? colorize("🔧", 93) : colorize("💭", 90);
+        const lines = renderRichLines(step.text, { width: contentWidth });
+        lines.forEach((line, idx) => {
+          console.log(`  ${bar} ${idx === 0 ? `${prefix} ` : "   "}${line}`);
+        });
+      }
+      console.log(`  ${colorize("╰" + "─".repeat(Math.min(48, contentWidth)), color)}`);
+    }
+  }
+  console.log();
+  return trace;
 }
 
 async function handleVerdict({ args, config, engine, isInteractive }) {
@@ -548,13 +652,17 @@ function parseImagePaths(raw = "") {
     .filter(Boolean);
 }
 
-function printSavedSession(session, store) {
+function printSavedSession(session, store, { showTraceHint = false } = {}) {
   console.log(`\n${divider("Sesión guardada", 92)}`);
-  console.log(`  ${colorize("ID:", "1;90")}   ${colorize(session.id, "1;96")} ${colorize(`(${session.status})`, 90)}`);
-  console.log(`  ${colorize("Acta:", "1;90")} ${store.getMarkdownPath(session.id)}\n`);
+  console.log(`  ${colorize("ID:", "1;90")}    ${colorize(session.id, "1;96")} ${colorize(`(${session.status})`, 90)}`);
+  console.log(`  ${colorize("Acta:", "1;90")}  ${store.getMarkdownPath(session.id)}`);
+  if (showTraceHint) {
+    console.log(`  ${colorize("Traza:", "1;90")} ${store.getTracePath(session.id)}`);
+  }
+  console.log();
 }
 
-function printRound(round, agents) {
+function printRound(round, agents, { roundTrace } = {}) {
   const roundColor = ROUND_COLORS[round.type] || 96;
   const contentWidth = Math.min(82, Math.max(44, (process.stdout.columns || 90) - 8));
 
@@ -573,8 +681,22 @@ function printRound(round, agents) {
     const role = entry.role ? colorize(` · ${entry.role}`, 90) : "";
     const duration = entry.durationMs ? colorize(` · ${(entry.durationMs / 1000).toFixed(1)}s`, 90) : "";
     const bar = colorize("│", color);
+    const traceInfo = roundTrace?.agents?.[entry.agent];
 
     console.log(`\n  ${colorize("╭─", color)} ${badge}${name}${role}${duration}`);
+    if (traceInfo?.steps?.length) {
+      const label = traceInfo.truncated ? "DELIBERACIÓN (truncada)" : "DELIBERACIÓN";
+      console.log(`  ${bar} ${colorize(label, "1;90")}`);
+      for (const step of traceInfo.steps) {
+        const icon = step.kind === "tool" ? colorize("🔧", 93) : colorize("💭", 90);
+        const lines = renderRichLines(step.text, { width: Math.max(36, contentWidth - 4) });
+        lines.forEach((line, idx) => {
+          const text = step.kind === "tool" ? colorize(line, 93) : colorize(line, 90);
+          console.log(`  ${bar}   ${idx === 0 ? `${icon} ` : "   "}${text}`);
+        });
+      }
+      console.log(`  ${bar}`);
+    }
     if (entry.error) {
       console.log(`  ${colorize("│", 91)} ${colorize("Error:", "1;91")}`);
       for (const line of renderRichLines(entry.error, { width: contentWidth })) {
@@ -610,6 +732,7 @@ ${colorize("Comandos directos:", "1;93")}
   pnpm start abrir "<tema>" "[contexto]" "[agente1,agente2]" [rondas] [rutaCodigo] [timeoutSeg]
   pnpm start listar        ${colorize("(sesiones guardadas)", 90)}
   pnpm start ver [id]      ${colorize("(inspecciona sin gastar tokens)", 90)}
+  pnpm start traza [id]    ${colorize("(lee la traza de pensamiento guardada aparte)", 90)}
   pnpm start cuestionar [id] "<objeción>" "[agentes]"
   pnpm start debatir [id]  ${colorize("(lanza una ronda de réplica entre agentes)", 90)}
   pnpm start destacar [id] [ronda] [agente] "[fragmento]" "[nota]"  ${colorize("(fija un fragmento para las próximas rondas)", 90)}
@@ -617,7 +740,10 @@ ${colorize("Comandos directos:", "1;93")}
   pnpm start sentencia [id] ["<decisión>"]         (dicta o confirma una sentencia y cierra el caso)
   pnpm start reabrir [id]  ${colorize("(reabre un caso cerrado tras la sentencia)", 90)}
   pnpm start agentes       ${colorize("(lista perfiles con sus colores, modelos y timeout)", 90)}
-  pnpm start configurar    ${colorize("(añadir perfil, cambiar modelo, clonar, predeterminados, eliminar o timeout)", 90)}
+  pnpm start configurar    ${colorize("(añadir perfil, cambiar modelo, predeterminados, timeout o modo en vivo)", 90)}
+
+${colorize("Opciones:", "1;93")}
+  --vivo / --sin-vivo      ${colorize("(activa o desactiva la deliberación en vivo para esa ejecución)", 90)}
 `);
 }
 

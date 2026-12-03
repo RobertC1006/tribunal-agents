@@ -1,12 +1,15 @@
 import { spawn } from "node:child_process";
 
 const SECTION_COLON_RE =
-  /^\s*(?:(?:#{1,6}\s+)|(?:[-*+]\s+)|(?:\d+[.)]\s+))*(?:\*\*|__)?\s*(RESUMEN|DISIDENCIAS|RAZONAMIENTO|SUMMARY|DISSENTS|REASONING)\s*(?:(?:\*\*|__)?\s*:\s*(?:\*\*|__)?)\s*(.*)$/i;
+  /^\s*(?:(?:#{1,6}\s+)|(?:[-*+]\s+)|(?:\d+[.)]\s+))*(?:\*\*|__)?\s*(DELIBERACION|DELIBERACIÓN|DELIBERATION|RESUMEN|DISIDENCIAS|RAZONAMIENTO|SUMMARY|DISSENTS|REASONING)\s*(?:(?:\*\*|__)?\s*:\s*(?:\*\*|__)?)\s*(.*)$/i;
 
 const SECTION_HEADING_RE =
-  /^\s*(?:(?:#{1,6}\s+)|(?:[-*+]\s+)|(?:\d+[.)]\s+))*(?:\*\*|__)?\s*(RESUMEN|DISIDENCIAS|RAZONAMIENTO|SUMMARY|DISSENTS|REASONING)\s*(?:\*\*|__)?\s*$/i;
+  /^\s*(?:(?:#{1,6}\s+)|(?:[-*+]\s+)|(?:\d+[.)]\s+))*(?:\*\*|__)?\s*(DELIBERACION|DELIBERACIÓN|DELIBERATION|RESUMEN|DISIDENCIAS|RAZONAMIENTO|SUMMARY|DISSENTS|REASONING)\s*(?:\*\*|__)?\s*$/i;
 
 const SECTION_ALIASES = {
+  deliberacion: "deliberation",
+  "deliberación": "deliberation",
+  deliberation: "deliberation",
   resumen: "summary",
   summary: "summary",
   disidencias: "dissents",
@@ -17,7 +20,7 @@ const SECTION_ALIASES = {
 
 export function parseAgentOutput(rawText) {
   const text = String(rawText || "").replace(/\r\n/g, "\n").trim();
-  const sections = { summary: [], dissents: [], reasoning: [] };
+  const sections = { deliberation: [], summary: [], dissents: [], reasoning: [] };
   let current = null;
 
   for (const line of text.split("\n")) {
@@ -41,6 +44,8 @@ export function parseAgentOutput(rawText) {
     }
   }
 
+  const deliberation = sections.deliberation.join("\n").trim();
+
   const summary =
     sections.summary.join("\n").trim() ||
     text.split("\n").slice(0, 2).join(" ").slice(0, 260);
@@ -52,6 +57,7 @@ export function parseAgentOutput(rawText) {
   const reasoning = sections.reasoning.join("\n").trim() || text;
 
   return {
+    ...(deliberation ? { deliberation } : {}),
     summary,
     dissents,
     reasoning,

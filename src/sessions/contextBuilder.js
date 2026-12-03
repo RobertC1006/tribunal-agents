@@ -5,7 +5,15 @@ DISIDENCIAS: (en qué difieres de otros agentes o qué riesgo ves)
 RAZONAMIENTO: (tu explicación detallada para el usuario humano)
 `.trim();
 
-export function buildPrompt({ session, agent, roundType, objection = "", images = [] }) {
+const LIVE_FORMAT_INSTRUCTIONS = `
+Responde usando EXACTAMENTE estas cuatro secciones en este orden:
+DELIBERACION: (3-5 puntos breves con tu proceso de decisión: qué opciones evaluaste, qué descartaste, qué dudas tienes y por qué te inclinas por tu postura; se muestra aparte al juez y no entra en el acta final)
+RESUMEN: (máximo 2-3 líneas con tu postura concreta)
+DISIDENCIAS: (en qué difieres de otros agentes o qué riesgo ves)
+RAZONAMIENTO: (tu explicación detallada para el usuario humano)
+`.trim();
+
+export function buildPrompt({ session, agent, roundType, objection = "", images = [], liveThinking = false }) {
   if (roundType === "sentencia") {
     return [
       `Redacta como magistrado "${agent.name}" una propuesta de sentencia para que el juez pueda revisarla.`,
@@ -37,12 +45,14 @@ export function buildPrompt({ session, agent, roundType, objection = "", images 
       : []),
   ].join("\n");
 
+  const formatInstructions = liveThinking ? LIVE_FORMAT_INSTRUCTIONS : FORMAT_INSTRUCTIONS;
+
   if (roundType === "apertura") {
     return [
       header,
       "",
       "RONDA 1 (APERTURA CIEGA): Expón tu postura inicial de forma independiente.",
-      FORMAT_INSTRUCTIONS,
+      formatInstructions,
     ].join("\n");
   }
 
@@ -66,7 +76,7 @@ export function buildPrompt({ session, agent, roundType, objection = "", images 
       compactHistory,
       "",
       "RONDA DE DEBATE: Lee lo que propusieron los demás magistrados. Señala puntos ciegos, indica explícitamente en qué difieres y defiende o ajusta tu postura.",
-      FORMAT_INSTRUCTIONS,
+      formatInstructions,
     ].join("\n");
   }
 
@@ -78,7 +88,7 @@ export function buildPrompt({ session, agent, roundType, objection = "", images 
     "",
     `CUESTIONAMIENTO DEL USUARIO (JUEZ): "${objection}"`,
     "Responde directamente a la objeción del usuario y reconsidera tu postura si tiene razón.",
-    FORMAT_INSTRUCTIONS,
+    formatInstructions,
   ].join("\n");
 }
 

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { BaseAgent, parseAgentOutput } from "./baseAgent.js";
+import { createDeliberationStreamRouter } from "./streamEvents.js";
 
 export class OllamaAgent extends BaseAgent {
   async ask({ prompt, timeoutMs: overrideTimeoutMs, images = [], signal, liveThinking = false, onEvent }) {
@@ -61,6 +62,7 @@ export class OllamaAgent extends BaseAgent {
       if (liveThinking && response.body) {
         const reader = response.body.getReader();
         const decoder = new TextDecoder("utf-8");
+        const router = createDeliberationStreamRouter(onEvent);
         let buffer = "";
         const handleLine = (line) => {
           const trimmed = line.trim();
@@ -76,6 +78,7 @@ export class OllamaAgent extends BaseAgent {
           }
           if (typeof obj.response === "string" && obj.response.length > 0) {
             text += obj.response;
+            router.push(obj.response);
             onEvent?.({ kind: "delta", text: obj.response, incremental: true });
           }
         };
@@ -91,6 +94,7 @@ export class OllamaAgent extends BaseAgent {
           }
           buffer += decoder.decode();
           if (buffer) handleLine(buffer);
+          router.flush();
         } catch (error) {
           throw describeAbort(error) || error;
         }

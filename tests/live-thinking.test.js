@@ -5,14 +5,15 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { AgyAgent } from "../src/agents/agyAgent.js";
-import { runProcess } from "../src/agents/baseAgent.js";
+import { parseAgentOutput, runProcess } from "../src/agents/baseAgent.js";
 import { ClaudeAgent } from "../src/agents/claudeAgent.js";
 import { CodexAgent } from "../src/agents/codexAgent.js";
 import { OllamaAgent } from "../src/agents/ollamaAgent.js";
 import { OpencodeAgent } from "../src/agents/opencodeAgent.js";
-import { createJsonStreamCollector } from "../src/agents/streamEvents.js";
+import { createDeliberationStreamRouter, createJsonStreamCollector } from "../src/agents/streamEvents.js";
 import { loadConfig } from "../src/config/loadConfig.js";
 import { TribunalEngine } from "../src/engine/tribunalEngine.js";
+import { buildPrompt } from "../src/sessions/contextBuilder.js";
 import { SessionStore } from "../src/sessions/sessionStore.js";
 
 test("los conectores CLI solo añaden flags de streaming cuando liveThinking está activo", () => {
@@ -32,6 +33,7 @@ test("los conectores CLI solo añaden flags de streaming cuando liveThinking est
   assert.equal(codex.buildArgs("hola", [], { readOnly: true, liveThinking: false }).includes("--json"), false);
   const codexLive = codex.buildArgs("hola", [], { readOnly: true, liveThinking: true });
   assert.ok(codexLive.includes("--json"));
+  assert.ok(codexLive.includes("model_reasoning_summary=detailed"));
   assert.ok(codexLive.includes("read-only"));
 
   assert.equal(agy.buildArgs("hola", { readOnly: true, liveThinking: false }).includes("stream-json"), false);
@@ -44,12 +46,18 @@ test("los conectores CLI solo añaden flags de streaming cuando liveThinking est
   const opencodeLive = opencode.buildArgs("hola", [], { readOnly: true, liveThinking: true });
   assert.ok(opencodeLive.includes("--format"));
   assert.ok(opencodeLive.includes("json"));
+  assert.ok(opencodeLive.includes("--thinking"));
   assert.ok(opencodeLive.includes("--agent"));
 });
 
 test("createJsonStreamCollector normaliza eventos de claude, codex, agy y opencode y hace fallback en texto plano", () => {
   const claudeEvents = [];
   const claudeCol = createJsonStreamCollector("claude", (ev) => claudeEvents.push(ev));
+  claudeCol.onLine(JSON.stringify({
+    type: "system",
+    subtype: "thinking_tokens",
+    estimated_tokens: 120,
+  }));
   claudeCol.onLine(JSON.stringify({
     type: "stream_event",
     event: { type: "content_block_delta", delta: { type: "thinking_delta", thinking: "Analizando " } },
@@ -67,6 +75,7 @@ test("createJsonStreamCollector normaliza eventos de claude, codex, agy y openco
     result: "RESUMEN: Usar SQLite.\nDISIDENCIAS: Ninguna.\nRAZONAMIENTO: Es simple.",
   }));
   assert.deepEqual(claudeEvents, [
+    { kind: "status", text: "Pensando (120 tokens)…" },
     { kind: "thinking", text: "Analizando ", incremental: true },
     { kind: "thinking", text: "el caso", incremental: true },
     { kind: "tool", text: "read_file: src/index.js" },
@@ -90,6 +99,41 @@ test("createJsonStreamCollector normaliza eventos de claude, codex, agy y openco
   assert.equal(opencodeEvents[0].kind, "thinking");
   assert.equal(opencodeEvents[1].text, "grep: TODO");
   assert.equal(opencodeCol.getFinalText(""), "RESUMEN: Listo");
+
+  const agyEvents = [];
+  const agyCol = createJsonStreamCollector("agy", (ev) => agyEvents.push(ev));
+  agyCol.onLine(JSON.stringify({ event: "init", init: { model: "gemini-4-neon-high" } }));
+  agyCol.onLine(JSON.stringify({
+    event: "step_update",
+    step_update: {
+      state: "ACTIVE",
+      step_type: "tool",
+      tool_name: "read_file",
+      tool_info: { name: "read_file", parameters: { Path: "/repo/package.json" } },
+    },
+  }));
+  agyCol.onLine(JSON.stringify({
+    event: "step_update",
+    step_update: {
+      state: "DONE",
+      step_type: "tool",
+      tool_name: "read_file",
+      tool_info: { name: "read_file", parameters: { Path: "/repo/package.json" } },
+    },
+  }));
+  agyCol.onLine(JSON.stringify({
+    event: "step_update",
+    step_update: { state: "ACTIVE", step_type: "agent_response", text_delta: "RESUMEN: OK" },
+  }));
+  agyCol.onLine(JSON.stringify({
+    event: "result",
+    result: { status: "SUCCESS", response: "RESUMEN: OK desde agy.\nDISIDENCIAS: Ninguna.\nRAZONAMIENTO: Verificado." },
+  }));
+  assert.deepEqual(
+    agyEvents.filter((e) => e.kind === "tool").map((e) => e.text),
+    ["read_file: /repo/package.json"],
+  );
+  assert.match(agyCol.getFinalText(""), /OK desde agy/);
 
   const fallbackCol = createJsonStreamCollector("agy", () => {});
   fallbackCol.onLine("RESUMEN: Texto plano");
@@ -278,4 +322,40 @@ test("loadConfig lee liveThinking como booleano con false por defecto", async ()
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("en modo liveThinking, buildPrompt pide DELIBERACION, el router la separa del veredicto y parseAgentOutput la aísla del acta", () => {
+  const session = { topic: "SQLite vs Postgres", context: "CLI local", rounds: [] };
+  const agent = { name: "claude" };
+  const normalPrompt = buildPrompt({ session, agent, roundType: "apertura", liveThinking: false });
+  const livePrompt = buildPrompt({ session, agent, roundType: "apertura", liveThinking: true });
+  assert.doesNotMatch(normalPrompt, /DELIBERACION:/);
+  assert.match(livePrompt, /DELIBERACION:/);
+
+  const streamed = [];
+  const router = createDeliberationStreamRouter((ev) => streamed.push(ev));
+  const raw = [
+    "DELIBERACION:",
+    "- Evalué Postgres: requiere demonio y credenciales.",
+    "- Evalué SQLite: cero configuración y archivo local.",
+    "RESUMEN: Usar SQLite.",
+    "DISIDENCIAS: Riesgo de concurrencia sin WAL.",
+    "RAZONAMIENTO: Para una CLI local basta SQLite en modo WAL.",
+  ].join("\n");
+  for (let i = 0; i < raw.length; i += 11) {
+    router.push(raw.slice(i, i + 11));
+  }
+  router.flush();
+
+  const thoughts = streamed.filter((e) => e.kind === "thinking").map((e) => e.text).join("");
+  assert.match(thoughts, /Evalué Postgres/);
+  assert.match(thoughts, /Evalué SQLite/);
+  assert.doesNotMatch(thoughts, /Usar SQLite/);
+  assert.ok(streamed.some((e) => e.kind === "status" && /Redactando veredicto/.test(e.text)));
+
+  const parsed = parseAgentOutput(raw);
+  assert.match(parsed.deliberation, /Evalué Postgres/);
+  assert.equal(parsed.summary, "Usar SQLite.");
+  assert.equal(parsed.dissents, "Riesgo de concurrencia sin WAL.");
+  assert.equal(parsed.reasoning, "Para una CLI local basta SQLite en modo WAL.");
 });
