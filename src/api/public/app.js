@@ -91,6 +91,81 @@ export async function parseApiResponse(res) {
   return data.data;
 }
 
+export async function consumeSseStream(res, handlers = {}) {
+  const contentType = String(res.headers?.get?.("content-type") || "");
+  if (!contentType.includes("text/event-stream") || !res.body?.getReader) {
+    return parseApiResponse(res);
+  }
+  if (!res.ok) {
+    return parseApiResponse(res);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let finalSession = null;
+
+  const dispatchBlock = (block) => {
+    const lines = block.replace(/\r\n/g, "\n").split("\n");
+    let eventName = "message";
+    const dataLines = [];
+    for (const line of lines) {
+      if (!line || line.startsWith(":")) continue;
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (!dataLines.length) return;
+    let payload;
+    try {
+      payload = JSON.parse(dataLines.join("\n"));
+    } catch {
+      return;
+    }
+    if (eventName === "error") {
+      throw new Error(payload?.error || "Error durante la transmisión en vivo.");
+    }
+    if (eventName === "done") {
+      finalSession = payload?.session ?? payload;
+    }
+    handlers[eventName]?.(payload);
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split(/\r?\n\r?\n/);
+    buffer = parts.pop();
+    for (const part of parts) {
+      if (part.trim()) dispatchBlock(part);
+    }
+  }
+  buffer += decoder.decode();
+  if (buffer.trim()) dispatchBlock(buffer);
+
+  if (!finalSession) {
+    throw new Error("La transmisión terminó antes de recibir el acta final.");
+  }
+  return finalSession;
+}
+
+export function renderTraceStepsHtml(steps = []) {
+  if (!steps.length) {
+    return `<div class="live-empty">Esperando deliberación del modelo…</div>`;
+  }
+  return steps
+    .map((step) => {
+      if (step.kind === "tool") {
+        return `<div class="trace-step-tool">🔧 ${escapeHtml(step.text)}</div>`;
+      }
+      return `<div class="trace-step-thinking">${renderMarkdown(step.text)}</div>`;
+    })
+    .join("");
+}
+
 export function initViewer({
   doc = typeof document !== "undefined" ? document : null,
   win = typeof window !== "undefined" ? window : null,
@@ -105,6 +180,9 @@ export function initViewer({
     agentMap: {},
     selectedId: null,
     selectedSession: null,
+    selectedTrace: null,
+    liveThinking: false,
+    liveToggleTouched: false,
     uploads: [],
     busy: false,
     loadingSession: false,
@@ -130,6 +208,7 @@ export function initViewer({
     suggestionsWrap: doc.getElementById("suggestionsWrap"),
     optionsDrawer: doc.getElementById("optionsDrawer"),
     optionsBtn: doc.getElementById("optionsBtn"),
+    liveToggleBtn: doc.getElementById("liveToggleBtn"),
     agentPills: doc.getElementById("agentPills"),
     composerError: doc.getElementById("composerError"),
     pendingStrip: doc.getElementById("pendingStrip"),
@@ -160,6 +239,12 @@ export function initViewer({
     els.composerError.classList.remove("notice");
   }
 
+  function syncLiveToggle() {
+    if (!els.liveToggleBtn) return;
+    els.liveToggleBtn.classList.toggle("active", Boolean(state.liveThinking));
+    els.liveToggleBtn.setAttribute?.("aria-pressed", String(Boolean(state.liveThinking)));
+  }
+
   function updateActionButtons() {
     const locked = state.busy || state.loadingSession;
     const canActOnSelected = Boolean(state.selectedId && state.selectedSession?.id === state.selectedId);
@@ -173,6 +258,7 @@ export function initViewer({
     }
     els.mainInput.disabled = isClosed;
     els.attachBtn.disabled = isClosed;
+    if (els.liveToggleBtn) els.liveToggleBtn.disabled = locked || isClosed;
     els.cancelBtn.hidden = !state.busy;
   }
 
@@ -250,6 +336,7 @@ export function initViewer({
     state.loadingSession = false;
     state.selectedId = null;
     state.selectedSession = null;
+    state.selectedTrace = null;
     clearError();
     updateActionButtons();
     els.topbarTitle.textContent = "Nuevo debate";
@@ -289,7 +376,12 @@ export function initViewer({
     }
   }
 
-  function renderSession(session, { preserveScroll = false } = {}) {
+  function findAgentTrace(trace, roundNumber, agentName) {
+    const round = (trace?.rounds || []).find((r) => r.number === roundNumber);
+    return round?.agents?.[agentName] || null;
+  }
+
+  function renderSession(session, { preserveScroll = false, trace = state.selectedTrace } = {}) {
     const prevScrollTop = preserveScroll ? els.scrollArea.scrollTop : null;
     const isClosed = session.status === "cerrada";
     els.topbarTitle.textContent = session.topic;
@@ -346,6 +438,13 @@ export function initViewer({
         const summary = entry.summary ?? "";
         const dissents = entry.dissents ?? "";
         const reasoning = entry.reasoning ?? "";
+        const agentTrace = findAgentTrace(trace, round.number, entry.agent);
+        const traceSection = agentTrace?.steps?.length
+          ? `<details class="trace-details">
+              <summary>💭 Ver deliberación (${agentTrace.steps.length} ${agentTrace.steps.length === 1 ? "paso" : "pasos"}${agentTrace.truncated ? " · truncada" : ""})</summary>
+              <div class="trace-scroll">${renderTraceStepsHtml(agentTrace.steps)}</div>
+            </details>`
+          : "";
         blocks.push(`
           <article class="agent-card" data-round="${round.number}" data-agent="${escapeHtml(entry.agent)}">
             <div class="agent-head">
@@ -364,6 +463,7 @@ export function initViewer({
               <div class="section-tag muted">Disidencias</div>
               <div class="rich">${renderMarkdown(dissents)}</div>
             </div>
+            ${traceSection}
             <details>
               <summary>Ver argumentos completos</summary>
               <div class="rich">${renderMarkdown(reasoning)}</div>
@@ -506,12 +606,15 @@ export function initViewer({
     }
   });
 
-  function startThinking(label, controller = null) {
+  function startThinking(label, controller = null, { live = false } = {}) {
     state.busy = true;
     state.activeController = controller;
     clearError();
     updateActionButtons();
     els.canvas.classList.add("thinking");
+
+    const liveAgents = new Map();
+    let currentRoundLabel = label;
 
     if (typeof doc.createElement === "function") {
       let thread = els.centerCol.querySelector?.(".thread");
@@ -522,20 +625,160 @@ export function initViewer({
       if (thread) {
         const started = Date.now();
         const card = doc.createElement("div");
-        card.className = "thinking-card";
         card.id = "thinkingCard";
         card.setAttribute("role", "status");
         card.setAttribute("aria-live", "polite");
-        card.innerHTML = `<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="thinkingText">${escapeHtml(label)} · 0s</span>`;
+
+        if (live) {
+          card.className = "live-board";
+          card.innerHTML = `
+            <div class="live-board-head">
+              <span class="live-board-title"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="thinkingText">${escapeHtml(label)} · 0s</span></span>
+              <span class="agent-sub">💭 Deliberación en vivo</span>
+            </div>
+            <div id="liveGrid" class="live-grid"></div>
+          `;
+        } else {
+          card.className = "thinking-card";
+          card.innerHTML = `<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="thinkingText">${escapeHtml(label)} · 0s</span>`;
+        }
+
         thread.appendChild(card);
         els.scrollArea.scrollTop = els.scrollArea.scrollHeight;
 
         state.thinkingTimer = setInterval(() => {
           const sec = Math.floor((Date.now() - started) / 1000);
           const t = doc.getElementById("thinkingText");
-          if (t) t.textContent = `${label} · ${sec}s`;
+          if (t) t.textContent = `${currentRoundLabel} · ${sec}s`;
         }, 500);
       }
+    }
+
+    function ensureLiveAgent(agentName) {
+      if (liveAgents.has(agentName)) return liveAgents.get(agentName);
+      const entry = { steps: [], phase: "Esperando…", done: false, ok: true };
+      liveAgents.set(agentName, entry);
+      const grid = doc.getElementById("liveGrid");
+      if (grid && typeof doc.createElement === "function") {
+        const panel = doc.createElement("section");
+        panel.className = "live-agent-card";
+        panel.dataset.liveAgent = agentName;
+        panel.innerHTML = `
+          <div class="live-agent-head">
+            <div class="agent-id"><span class="agent-dot"></span><span class="agent-name">${escapeHtml(agentName)}</span></div>
+            <span class="live-agent-phase">${escapeHtml(entry.phase)}</span>
+          </div>
+          <div class="live-agent-body"><div class="live-empty">Esperando deliberación del modelo…</div></div>
+        `;
+        grid.appendChild(panel);
+        entry.el = panel;
+        els.scrollArea.scrollTop = els.scrollArea.scrollHeight;
+      }
+      return entry;
+    }
+
+    function paintLiveAgent(entry) {
+      if (!entry.el) return;
+      const phaseEl = entry.el.querySelector?.(".live-agent-phase");
+      if (phaseEl) phaseEl.textContent = entry.phase;
+      entry.el.classList.toggle("done-ok", entry.done && entry.ok);
+      entry.el.classList.toggle("done-err", entry.done && !entry.ok);
+      const bodyEl = entry.el.querySelector?.(".live-agent-body");
+      if (bodyEl) {
+        const atBottom = bodyEl.scrollHeight - bodyEl.scrollTop - bodyEl.clientHeight < 28;
+        bodyEl.innerHTML = renderTraceStepsHtml(entry.steps);
+        if (atBottom) {
+          bodyEl.scrollTop = bodyEl.scrollHeight;
+        }
+      }
+    }
+
+    return {
+      agent_start(ev) {
+        if (ev?.roundNumber && ev?.roundType) {
+          const nextLabel = `Ronda ${ev.roundNumber} · ${ev.roundType}`;
+          if (nextLabel !== currentRoundLabel) {
+            currentRoundLabel = nextLabel;
+            liveAgents.clear();
+            const grid = doc.getElementById("liveGrid");
+            if (grid) grid.innerHTML = "";
+          }
+        }
+        const entry = ensureLiveAgent(ev.agent);
+        entry.phase = "Esperando…";
+        paintLiveAgent(entry);
+      },
+      agent_event(ev) {
+        if (!ev?.agent) return;
+        const entry = ensureLiveAgent(ev.agent);
+        if (ev.kind === "tool") {
+          entry.steps.push({ kind: "tool", text: ev.text });
+          entry.phase = "Inspeccionando…";
+        } else if (ev.kind === "thinking") {
+          const last = entry.steps[entry.steps.length - 1];
+          if (ev.incremental && last?.kind === "thinking" && last._inc) {
+            last.text += ev.text;
+          } else {
+            entry.steps.push({ kind: "thinking", text: ev.text, _inc: Boolean(ev.incremental) });
+          }
+          entry.phase = "Deliberando…";
+        } else if (ev.kind === "status") {
+          entry.phase = ev.text || "Pensando…";
+        } else if (ev.kind === "delta") {
+          entry.phase = "Redactando veredicto…";
+        }
+        paintLiveAgent(entry);
+      },
+      agent_done(ev) {
+        if (!ev?.agent) return;
+        const entry = ensureLiveAgent(ev.agent);
+        entry.done = true;
+        entry.ok = Boolean(ev.ok);
+        entry.phase = ev.ok
+          ? `✓ ${(Number(ev.durationMs || 0) / 1000).toFixed(1)}s`
+          : `✗ ${ev.error ? String(ev.error).slice(0, 48) : "Error"}`;
+        if (!entry.steps.length && ev.ok) {
+          entry.steps.push({ kind: "thinking", text: "_Sin pasos de deliberación registrados._" });
+        }
+        paintLiveAgent(entry);
+      },
+    };
+  }
+
+  async function postCaseAction(url, body, controller, label) {
+    if (!state.liveThinking) {
+      startThinking(label, controller, { live: false });
+      return api(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({ ...body, liveThinking: false }),
+      });
+    }
+    const handlers = startThinking(label, controller, { live: true });
+    const res = await fetchImpl(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      signal: controller.signal,
+      body: JSON.stringify({ ...body, liveThinking: true, stream: true }),
+    });
+    return consumeSseStream(res, handlers);
+  }
+
+  async function loadTraceForSession(id, token) {
+    try {
+      const trace = await api(`/api/casos/${encodeURIComponent(id)}/traza`);
+      if (token !== state.selectionToken || state.selectedId !== id) return null;
+      state.selectedTrace = trace;
+      if (trace?.rounds?.length && state.selectedSession?.id === id) {
+        renderSession(state.selectedSession, { preserveScroll: true, trace });
+      }
+      return trace;
+    } catch {
+      return null;
     }
   }
 
@@ -559,6 +802,10 @@ export function initViewer({
     state.cases = cases;
     state.agents = agentsData.agents || [];
     state.agentMap = Object.fromEntries(state.agents.map((a) => [a.name, a]));
+    if (!state.liveToggleTouched && typeof agentsData.liveThinking === "boolean") {
+      state.liveThinking = agentsData.liveThinking;
+      syncLiveToggle();
+    }
     els.agentPills.innerHTML = state.agents
       .map((a) => {
         const checked = previouslyChecked ? previouslyChecked.has(a.name) : a.isDefault;
@@ -588,6 +835,7 @@ export function initViewer({
     state.selectedId = id;
     if (state.selectedSession?.id !== id) {
       state.selectedSession = null;
+      state.selectedTrace = null;
     }
     state.loadingSession = true;
     clearError();
@@ -600,6 +848,7 @@ export function initViewer({
       state.loadingSession = false;
       updateActionButtons();
       renderSession(session, { preserveScroll });
+      loadTraceForSession(id, token);
       return session;
     } catch (err) {
       if (token !== state.selectionToken) return null;
@@ -630,12 +879,9 @@ export function initViewer({
         const agents = [...(els.agentPills.querySelectorAll?.("input:checked") || [])].map((i) => i.value);
 
         els.suggestionsWrap.hidden = true;
-        startThinking("Los magistrados están deliberando", controller);
-        const created = await api("/api/casos", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
+        const created = await postCaseAction(
+          "/api/casos",
+          {
             topic: text,
             context,
             workspaceDir,
@@ -643,30 +889,33 @@ export function initViewer({
             agents: agents.length ? agents : undefined,
             debateRounds,
             ...(timeoutSecRaw ? { timeoutSec: Number(timeoutSecRaw) } : {}),
-          }),
-        });
+          },
+          controller,
+          "Los magistrados están deliberando",
+        );
         stopThinking();
         els.mainInput.value = "";
         state.uploads = [];
         renderPendingUploads();
-        state.selectionToken += 1;
+        const token = ++state.selectionToken;
         state.selectedId = created.id;
         state.selectedSession = created;
+        state.selectedTrace = null;
         updateActionButtons();
         renderSession(created);
+        loadTraceForSession(created.id, token);
         try {
           await refreshLists();
         } catch {
           showError("Caso creado correctamente, pero falló al refrescar la lista. Pulsa ↻ para actualizar.", { notice: true });
         }
       } else {
-        startThinking("Consultando a los magistrados", controller);
-        const updated = await api(`/api/casos/${encodeURIComponent(targetId)}/cuestionar`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({ objection: text, imageUploads: uploads }),
-        });
+        const updated = await postCaseAction(
+          `/api/casos/${encodeURIComponent(targetId)}/cuestionar`,
+          { objection: text, imageUploads: uploads },
+          controller,
+          "Consultando a los magistrados",
+        );
         stopThinking();
         els.mainInput.value = "";
         state.uploads = [];
@@ -675,6 +924,7 @@ export function initViewer({
           state.selectedSession = updated;
           updateActionButtons();
           renderSession(updated);
+          loadTraceForSession(targetId, state.selectionToken);
         }
         try {
           await refreshLists();
@@ -700,18 +950,18 @@ export function initViewer({
     if (!targetId || state.busy || state.loadingSession || state.selectedSession?.id !== targetId) return;
     const controller = new AbortController();
     try {
-      startThinking("Ejecutando ronda de réplica", controller);
-      const updated = await api(`/api/casos/${encodeURIComponent(targetId)}/debatir`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({}),
-      });
+      const updated = await postCaseAction(
+        `/api/casos/${encodeURIComponent(targetId)}/debatir`,
+        {},
+        controller,
+        "Ejecutando ronda de réplica",
+      );
       stopThinking();
       if (state.selectedId === targetId) {
         state.selectedSession = updated;
         updateActionButtons();
         renderSession(updated);
+        loadTraceForSession(targetId, state.selectionToken);
       }
       try {
         await refreshLists();
@@ -767,6 +1017,12 @@ export function initViewer({
     const isOpen = els.optionsDrawer.classList.toggle("open");
     els.optionsBtn.setAttribute?.("aria-expanded", String(isOpen));
   });
+  els.liveToggleBtn?.addEventListener?.("click", () => {
+    state.liveToggleTouched = true;
+    state.liveThinking = !state.liveThinking;
+    syncLiveToggle();
+  });
+  syncLiveToggle();
   els.attachBtn.addEventListener?.("click", () => els.fileInput.click?.());
   els.cancelBtn.addEventListener?.("click", () => {
     state.activeController?.abort();
@@ -813,6 +1069,11 @@ export function initViewer({
     reopenCurrentCase,
     showError,
     clearError,
+    setLiveThinking(value) {
+      state.liveToggleTouched = true;
+      state.liveThinking = Boolean(value);
+      syncLiveToggle();
+    },
   };
 }
 
