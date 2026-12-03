@@ -4,7 +4,7 @@
 
 # Tribunal Agents
 
-**Demo local experimental · v0.1.1**
+**Demo local experimental · v0.1.2**
 
 Convoca a varios agentes de IA (Claude, Codex, Antigravity/`agy`, OpenCode y modelos locales con Ollama) para que debatan una decisión técnica, y tú haces de juez: lees sus posturas, las cuestionas y destacas lo importante. Cada agente es un **magistrado**.
 
@@ -33,21 +33,27 @@ Para reportar un problema en privado, consulta [SECURITY.md](SECURITY.md).
 
 | Quiero… | Usa | Sección |
 |---|---|---|
-| Pedirle a Claude Code (o Codex, Antigravity) que convoque al tribunal mientras trabajo | Servidor MCP | [Como MCP en Claude Code](#como-mcp-en-claude-code) |
+| Pedirle a Claude Code (o Codex, Antigravity) que convoque al tribunal mientras trabajo | Servidor MCP | [Como MCP en Claude Code, Codex y Antigravity](#como-mcp-en-claude-code-codex-y-antigravity) |
 | Abrir y cuestionar casos desde la terminal | CLI | [Desde la terminal](#desde-la-terminal) |
 | Leer las actas y destacar fragmentos en el navegador | Visor web | [Visor web](#visor-web) |
 | Modificar el código del tribunal | Repositorio clonado | [Desarrollo](#desarrollo) |
 
 Las tres formas comparten los mismos casos y la misma configuración: puedes abrir un caso por MCP y cuestionarlo después desde la terminal o la web.
 
-> Los comandos `npx` instalan la versión `v0.1.1` directamente desde GitHub. La primera vez tardan un poco más porque descargan el paquete.
+> Los comandos `npx` instalan la versión `v0.1.2` directamente desde GitHub. La primera vez tardan un poco más porque descargan el paquete.
 
-## Como MCP en Claude Code
+## Como MCP en Claude Code, Codex y Antigravity
 
-Regístralo una vez para todos tus proyectos:
+Regístralo automáticamente en Claude Code, Codex o Antigravity con el asistente:
 
 ```bash
-claude mcp add --scope user agent-tribunal -- npx -y -p github:RobertC1006/tribunal-agents#v0.1.1 agent-tribunal-mcp
+npx -y github:RobertC1006/tribunal-agents#v0.1.2 mcp instalar todos --npx
+```
+
+O manualmente en Claude Code:
+
+```bash
+claude mcp add --scope user agent-tribunal -- npx -y -p github:RobertC1006/tribunal-agents#v0.1.2 agent-tribunal-mcp
 ```
 
 Comprueba que aparece con `/mcp` dentro de Claude Code. Después basta con pedirlo en lenguaje natural, por ejemplo:
@@ -67,6 +73,7 @@ Herramientas que expone:
 | `proponer_sentencia` / `registrar_sentencia` | Pide a un magistrado una propuesta de sentencia (sin guardar) y registra la decisión final del juez (cierra el caso). |
 | `reabrir_caso` | Reabre un caso cerrado tras una sentencia para seguir debatiendo o cuestionando. |
 | `inspeccionar_caso` / `listar_casos` | Lee actas guardadas sin llamar a ninguna IA. |
+| `inspeccionar_traza` | Lee la traza de deliberación guardada aparte en `sessions/traces/` (0 tokens). |
 | `listar_agentes` | Muestra los perfiles configurados. |
 
 Para Codex y Antigravity, y el detalle de cada herramienta, consulta [src/mcp/README.md](src/mcp/README.md).
@@ -74,32 +81,32 @@ Para Codex y Antigravity, y el detalle de cada herramienta, consulta [src/mcp/RE
 ## Desde la terminal
 
 ```bash
-npx -y github:RobertC1006/tribunal-agents#v0.1.1
+npx -y github:RobertC1006/tribunal-agents#v0.1.2
 ```
 
-Sin argumentos abre un menú interactivo para crear casos, ver o cuestionar los guardados y configurar tus agentes. También acepta comandos directos (los mismos de la [referencia de la CLI](#referencia-de-la-cli)):
+Sin argumentos abre un menú interactivo para crear casos, ver o cuestionar los guardados, instalar MCP y configurar tus agentes. También acepta comandos directos (los mismos de la [referencia de la CLI](#referencia-de-la-cli)):
 
 ```bash
-npx -y github:RobertC1006/tribunal-agents#v0.1.1 configurar   # elige agentes, modelos y tiempos
-npx -y github:RobertC1006/tribunal-agents#v0.1.1 abrir        # asistente para abrir un caso
+npx -y github:RobertC1006/tribunal-agents#v0.1.2 configurar   # elige agentes, modelos, tiempos y modo en vivo
+npx -y github:RobertC1006/tribunal-agents#v0.1.2 abrir        # asistente para abrir un caso
 ```
 
-Al abrir un caso con el asistente puedes continuar sin carpeta, pegar su ruta o explorar las carpetas con las flechas desde el directorio donde ejecutaste el comando. También puedes guardar un borrador persistente (`.borrador-cli.json`) y retomarlo más tarde desde otra terminal.
+Al abrir un caso con el asistente puedes continuar sin carpeta, pegar su ruta o explorar las carpetas con las flechas desde el directorio donde ejecutaste el comando. También puedes guardar un borrador persistente (`.borrador-cli.json`) y retomarlo más tarde desde otra terminal. Con `--vivo` (o activando `liveThinking` en `configurar`), la terminal muestra paneles desplazables en tiempo real por magistrado y guarda las trazas aparte en `sessions/traces/`.
 
 Si lo vas a usar a menudo, instálalo una vez y usa el comando `agent-tribunal`:
 
 ```bash
-npm install -g github:RobertC1006/tribunal-agents#v0.1.1
+npm install -g github:RobertC1006/tribunal-agents#v0.1.2
 agent-tribunal
 ```
 
 ## Visor web
 
 ```bash
-npx -y -p github:RobertC1006/tribunal-agents#v0.1.1 agent-tribunal-ui
+npx -y -p github:RobertC1006/tribunal-agents#v0.1.2 agent-tribunal-ui
 ```
 
-Abre `http://127.0.0.1:3000`. Ahí puedes leer las actas, abrir y cuestionar casos, adjuntar imágenes y seleccionar texto de un magistrado para pulsar «📌 Destacar». Cambia la dirección con las variables `HOST` y `PORT`.
+Abre `http://127.0.0.1:3000`. Ahí puedes leer las actas, abrir y cuestionar casos, activar **`💭 Vivo`** para ver tarjetas con scroll en tiempo real por SSE, desplegar las trazas guardadas aparte, adjuntar imágenes y seleccionar texto de un magistrado para pulsar «📌 Destacar». Cambia la dirección con las variables `HOST` y `PORT`.
 
 Consulta los límites de acceso del visor en [Privacidad, seguridad y costes](#privacidad-seguridad-y-costes).
 
@@ -178,6 +185,7 @@ agent-tribunal abrir                             # Asistente para abrir un caso
 agent-tribunal abrir "<tema>" "[contexto]" "[agente1,agente2]" [rondas] [rutaCodigo] [timeoutSeg]
 agent-tribunal listar                            # Casos guardados (0 tokens)
 agent-tribunal ver [sessionId]                   # Lee un acta (0 tokens)
+agent-tribunal traza [sessionId]                 # Inspecciona la traza de deliberación aparte (0 tokens)
 agent-tribunal cuestionar [sessionId] "<objeción>" "[agentes]"
 agent-tribunal debatir [sessionId] "[agentes]"   # Otra ronda de debate
 agent-tribunal destacar                          # Fija un fragmento de un magistrado
@@ -185,8 +193,11 @@ agent-tribunal quitar-destacado [sessionId] [id] # Quita un fragmento destacado
 agent-tribunal sentencia [sessionId]             # Pide propuesta o redacta sentencia (cierra el caso)
 agent-tribunal reabrir [sessionId]               # Reabre un caso cerrado tras la sentencia
 agent-tribunal agentes                           # Perfiles, modelos y tiempos
-agent-tribunal configurar                        # Añadir, cambiar o eliminar perfiles
+agent-tribunal configurar                        # Añadir, cambiar perfiles o activar modo en vivo
+agent-tribunal mcp instalar [claude,codex,agy|todos] [--local|--npx]
 ```
+
+Añade `--vivo` o `--sin-vivo` a `abrir`, `cuestionar` o `debatir` para activar o desactivar la deliberación en vivo en esa ejecución.
 
 ## Referencia de la API HTTP
 
@@ -195,10 +206,11 @@ Disponible cuando corre el visor web:
 - `GET /health`
 - `GET /api/agentes`
 - `GET /api/casos`
-- `POST /api/casos` — `{ "topic": "¿SQLite o JSON?", "context": "App local", "debateRounds": 1 }`
+- `POST /api/casos` — `{ "topic": "¿SQLite o JSON?", "context": "App local", "debateRounds": 1, "liveThinking": false }` (soporta SSE con `Accept: text/event-stream` / `"stream": true`)
 - `GET /api/casos/:sessionId`
-- `POST /api/casos/:sessionId/cuestionar` — `{ "objection": "¿Y si hay 500 sesiones?" }`
-- `POST /api/casos/:sessionId/debatir` — `{ "targetAgents": ["claude", "codex"] }`
+- `GET /api/casos/:sessionId/traza` — devuelve la traza de deliberación guardada aparte (`null` si no existe)
+- `POST /api/casos/:sessionId/cuestionar` — `{ "objection": "¿Y si hay 500 sesiones?" }` (soporta SSE)
+- `POST /api/casos/:sessionId/debatir` — `{ "targetAgents": ["claude", "codex"] }` (soporta SSE)
 - `POST /api/casos/:sessionId/destacados` — `{ "round": 1, "agent": "claude", "text": "fragmento", "note": "opcional" }`
 - `DELETE /api/casos/:sessionId/destacados/:highlightId`
 - `POST /api/casos/:sessionId/sentencia/proponer` — `{ "agent": "claude" }`
