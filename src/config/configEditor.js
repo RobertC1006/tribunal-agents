@@ -68,12 +68,13 @@ export async function editConfig({
           { value: "5", label: "Cambiar timeout", detail: "tiempo máximo de espera por perfil", color: 95 },
           { value: "6", label: "Cambiar nivel de razonamiento", detail: "low, medium, high o xhigh", color: 93 },
           { value: "7", label: "Añadir perfil nuevo", detail: NEW_PROFILE_TYPES.join(", "), color: 94 },
+          { value: "8", label: "Modo deliberación en vivo", detail: config.liveThinking ? "activo · guarda trazas aparte" : "inactivo (por defecto)", color: 96 },
           { value: "0", label: "Salir", color: 90 },
         ]);
       } else {
         print("\nParticipantes del Tribunal\n");
         printAgents({ agents, defaultAgents }, print);
-        print("\n1. Cambiar modelo\n2. Crear perfil a partir de otro\n3. Elegir participantes predeterminados\n4. Eliminar perfil\n5. Cambiar timeout\n6. Cambiar nivel de razonamiento\n7. Añadir perfil nuevo\n0. Salir");
+        print(`\n1. Cambiar modelo\n2. Crear perfil a partir de otro\n3. Elegir participantes predeterminados\n4. Eliminar perfil\n5. Cambiar timeout\n6. Cambiar nivel de razonamiento\n7. Añadir perfil nuevo\n8. Modo deliberación en vivo (${config.liveThinking ? "activo" : "inactivo"})\n0. Salir`);
         option = await ask("Opción:");
       }
       if (option === undefined || option === "0") return;
@@ -297,6 +298,11 @@ export async function editConfig({
           continue;
         }
         config.agents = { ...agents, [target]: updatedProfile };
+      } else if (option === "8") {
+        config.liveThinking = !Boolean(config.liveThinking);
+        statusMessage = config.liveThinking
+          ? "Modo deliberación en vivo activado (las trazas se guardan aparte en sessions/traces/)."
+          : "Modo deliberación en vivo desactivado.";
       } else {
         print("Elige una opción del menú.");
         continue;

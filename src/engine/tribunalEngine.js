@@ -397,6 +397,7 @@ export class TribunalEngine {
           roundType,
           objection: userObjection,
           images: roundImages,
+          liveThinking: streamThinking,
         });
 
         const startedAt = Date.now();
@@ -439,6 +440,9 @@ export class TribunalEngine {
             onEvent: handleEvent,
             signal,
           });
+          if (streamThinking && result.deliberation && !traceBuffer?.toTrace()?.steps.some((s) => s.kind === "thinking")) {
+            handleEvent?.({ kind: "thinking", text: result.deliberation });
+          }
           const durationMs = Date.now() - startedAt;
           onAgentDone?.({ agent: agent.name, roundNumber, roundType, durationMs, ok: true });
           return {
@@ -499,6 +503,7 @@ export class TribunalEngine {
       saved = await this.store.update(session.id, commit);
     }
 
+    let roundTrace;
     if (streamThinking) {
       const agentsTrace = {};
       for (const [agentName, buffer] of traceBuffers) {
@@ -506,15 +511,16 @@ export class TribunalEngine {
         if (trace) agentsTrace[agentName] = trace;
       }
       if (Object.keys(agentsTrace).length > 0) {
-        await this.store.saveRoundTrace(saved.id, {
+        roundTrace = {
           number: round.number,
           type: roundType,
           agents: agentsTrace,
-        });
+        };
+        await this.store.saveRoundTrace(saved.id, roundTrace);
       }
     }
 
-    onRound?.(round);
+    await onRound?.(round, roundTrace);
     return saved;
   }
 

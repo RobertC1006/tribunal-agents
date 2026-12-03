@@ -19,6 +19,9 @@ export class OpencodeAgent extends BaseAgent {
     if (liveThinking && !hasFormat) {
       args.push("--format", "json");
     }
+    if (liveThinking && !extraArgs.includes("--thinking")) {
+      args.push("--thinking");
+    }
     args.push(...extraArgs);
     for (const imagePath of images) {
       args.push("-f", imagePath);
